@@ -1,0 +1,17 @@
+[tool.setuptools]
+packages = ["async_mongo"]
+
+[build-system]
+requires = ["setuptools", "setuptools-scm"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "async_mongo"
+version = "0.1"
+description = "async_mongo"
+dependencies = [
+  "setuptools",
+  "pymongo",
+  "tqdm",
+]
+

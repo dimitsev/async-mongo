@@ -1,0 +1,29 @@
+# python
+**.egg-info
+**__pycache__
+**.ipynb_checkpoints
+
+# C
+**.dll
+**.exp
+**.lib
+**.i
+**.obj
+**.so
+
+# latex
+**.aux
+**.auxlock
+**.bbl
+**.bcf
+**.blg
+**.loc
+**.log
+**.out
+**.sty
+**.synctex.**
+**.soc
+**.toc
+
+# Macintosh
+**.DS_Store
