@@ -4,12 +4,11 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import psutil
-import pymongo
 import pymongo.asynchronous.mongo_client
 from tqdm.auto import tqdm
 
 
-class _default_LinkResolver:
+class _dummy_LinkResolver:
     
     r"""This class is just a dummy. Write your own in `link_resolvers.py`!"""
     
@@ -31,61 +30,25 @@ class _default_LinkResolver:
         return doc # resolve links inside `doc`, such as ObjectIds
 
 
-def _default_process_fn(doc: dict) -> dict:
+def _dummy_process_fn(doc: dict) -> dict:
     
     r"""This function is just a dummy. Write your own in `process_fns.py`!"""
     
     return doc # optimize this function to hold python's GIL as little as possible
 
 
-r"""
-Mongo-related recommendations:
-
-- List your collection's indexes via
-  ```
-  with pymongo.MongoClient(ip, port) as mongo:
-      mongo[database][collection].index_information()
-  ```
-  and then make an AI explain to you if one of these
-  indexes is optimal for your query or if you need to
-  add a new index to the collection.
-  
-- You can force mongo to use index `"x"` by passing
-  `hint = "x"` as part of your query. If you don't specify
-  an index, mongo sometimes chooses a suboptimal index
-  and the resulting query takes many times longer.
-  If that suboptimal index is not needed for any of your
-  queries, delete it.
-
-Code-related recommendations:
-
-- Optimize your `process_fn` to hold python's global interpreter
-  lock (GIL) as little as possible. While `process_fn` holds the GIL,
-  the entire loading and processing machinery (consisting of `producer`,
-  `resolver` and `consumer` below) stands still.
-  
-- Multiprocessing would circumvent the GIL but would also
-  require data serialization across process boundaries, which
-  is expensive. Additionally, `process_fn` would have to be
-  picklable, which is an annoying restriction. It's better to
-  just optimize the hell out of `process_fn`, so that it doesn't
-  hold the GIL for long. (For example, `pickle.loads()` and
-  numpy operations do *not* hold the GIL.)
-"""
-
-
 async def find_and_process(
     mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient, # open mongo async connection
     database: str,
     collection: str,
-    link_resolver: type = _default_LinkResolver,
-    process_fn: typing.Callable = _default_process_fn,
+    link_resolver: str|type = "dummy",
+    process_fn: str|typing.Callable = "dummy",
     n_threads: int = None, # number of child threads that will execute `process_fn(doc)`
     show_producer_progress: bool = True,
     show_resolver_progress: bool = True,
     show_consumer_progress: bool = True,
     **find_kwargs, # see documentation of `pymongo.collection.Collection.find()`
-) -> list[dict]:
+):# -> list[dict]:
     
     r"""
     Wrap this function:
