@@ -43,12 +43,13 @@ async def find_and_process(
     collection: str,
     link_resolver: str|type = "dummy",
     process_fn: str|typing.Callable = "dummy",
-    n_threads: int = None, # number of child threads that will execute `process_fn(doc)`
+    n_semaphore_resolver: int = 128, # maximum number of concurrent network fetches by `link_resolver`
+    n_threads_consumer: int = None, # number of child threads that will execute `process_fn(doc)`
     show_producer_progress: bool = True,
     show_resolver_progress: bool = True,
     show_consumer_progress: bool = True,
     **find_kwargs, # see documentation of `pymongo.collection.Collection.find()`
-):# -> list[dict]:
+) -> list[dict]:
     
     r"""
     Wrap this function:
@@ -57,18 +58,16 @@ async def find_and_process(
         results = await find_and_process(mongo=mongo, ...)
     """
     
+    if n_threads_consumer is None:
+        n_threads_consumer = psutil.cpu_count(logical=False)-1 # leave one physical core free for the main thread
+    
     coll = mongo[database][collection]
-
+    
     # Logically, `pymongo.collection.Collection.count_documents()`
     # should accept the same kwargs as `.find()`, but it doesn't.
     # Check the documentation for updates, once in a while.
-    count_allowed_kwarg_names = ["skip", "limit", "collation", "hint"]
-    count_kwargs = {k: v for k, v in find_kwargs.items() if k in count_allowed_kwarg_names}
-    
+    count_kwargs = {k: v for k, v in find_kwargs.items() if k in ["skip", "limit", "collation", "hint"]}
     n_docs = await coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
-    
-    if n_threads is None:
-        n_threads = psutil.cpu_count(logical=False)-1 # leave one physical core free for the main thread
     
     loading_queue = asyncio.Queue() # experiment shot docs are small, so we can load all of them at once
     processing_queue = asyncio.Queue(maxsize=1000) # pictures are large, so we never keep more than `maxsize` in memory
@@ -84,7 +83,7 @@ async def find_and_process(
                 await loading_queue.put(None)
     
     async def resolver():
-        sem = asyncio.Semaphore(18) # maximum number of concurrent picture fetches
+        sem = asyncio.Semaphore(n_semaphore_resolver)
         
         with tqdm(total=n_docs, desc="pictures (network-limited)", position=1, leave=True, disable=not show_resolver_progress) as bar:
             async with link_resolver(mongo, database, collection) as resolve:
@@ -120,7 +119,7 @@ async def find_and_process(
             
             loop = asyncio.get_running_loop()
             futures = []
-            with ThreadPoolExecutor(max_workers=n_threads) as executor:
+            with ThreadPoolExecutor(max_workers=n_threads_consumer) as executor:
                 
                 while True:
                     doc = await processing_queue.get() # keeps control if queue contains at least 1 item

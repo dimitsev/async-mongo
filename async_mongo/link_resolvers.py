@@ -1,78 +1,136 @@
 import pymongo.asynchronous.mongo_client
-import gridfs
-import bson
+# import gridfs
+# import bson
 
 
-def get_link_resolver(
-    # You can give numbers that don't exist in the database; they have no effect.
-    orca_exclude: dict[str, list[int]] = {"bottom": [], "top": []}, # these pictures never leave the Mongo server
-    orca_include: dict[str, list[int]] = {"bottom": [], "top": []}, # **only** these pictures leave the Mongo server; **overrides** `orca_exclude`!
-    include_orca_doc_id: bool = False, # whether to load mongo's "_id" key together with the pictures
-) -> type:
+class LinkResolver:
     
-    r"""See how `LinkResolver` is used in `async_architecture.py`."""
+    def __init__(
+        self,
+        mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient,
+        database: str,
+        collection: str,
+        ### PROJECTION-RELATED ARGUMENTS ###
+        # You can give numbers that don't exist in the database; they have no effect.
+        tweezer_pic_exclude: dict[str, list[int]] = {"bottom": [], "top": []}, # these pictures never leave the Mongo server
+        tweezer_pic_include: dict[str, list[int]] = {"bottom": [], "top": []}, # **only** these pictures leave the Mongo server; **overrides** `tweezer_pic_exclude`!
+        ### CACHE-RELATED ARGUMENTS ###
+        keep_pictures: bool = False, # used in `extract_fn`; if True, cache is not used
+        extract_code_hash: str = "",
+        extract_kwargs_hash: str = "",
+    ):
+        self.pictures = mongo[database]["pictures"]
+        self.cache = mongo[database]["cache"]
+        # self.agridfs = gridfs.AsyncGridFS(mongo[database])
+        
+        self.tweezer_pic_include = tweezer_pic_include
+        self.tweezer_pic_exclude = tweezer_pic_exclude
+        self.tweezer_pic_incl_filtering = any([len(l) > 0 for l in tweezer_pic_include.values()])
+        self.tweezer_pic_excl_filtering = any([len(l) > 0 for l in tweezer_pic_exclude.values()]) and not self.tweezer_pic_incl_filtering
+        self.tweezer_pic_pattern = re.compile(r"^tweezer_pic_(?P<index>\d+)_(?P<camera>\w+)$")
+        
+        self.use_cache = not keep_pictures
+        self.extract_code_hash = extract_code_hash
+        self.extract_kwargs_hash = extract_kwargs_hash
     
-    pic_projection = {"_id": include_orca_doc_id}
     
-    # pymongo's `collection.find_one()` does not support projection by
-    # regex pattern (e.g. r"tweezer_pic_\d+_bottom"), only by explicit
-    # key names (e.g. "tweezer_pic_0_bottom" or "tweezer_pic_2_bottom").
+    async def __aenter__(self):
+        return self
     
-    if len(orca_include["bottom"]) > 0 or len(orca_include["top"]) > 0:
-        
-        for i in orca_include["bottom"]:
-            pic_projection[f"tweezer_pic_{i}_bottom"] = True # load only these keys
-        for i in orca_include["top"]:
-            pic_projection[f"tweezer_pic_{i}_top"] = True # load only these keys
     
-    elif len(orca_exclude["bottom"]) > 0 or len(orca_exclude["top"]) > 0:
-        
-        for i in orca_exclude["bottom"]:
-            pic_projection[f"tweezer_pic_{i}_bottom"] = False # do not load these keys (but load everything else)
-        for i in orca_exclude["top"]:
-            pic_projection[f"tweezer_pic_{i}_top"] = False # do not load these keys (but load everything else)
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        pass # close active connections here; mongo is closed externally
     
-    class LinkResolver:
+    
+    def manage_picture_keys(
+        self,
+        picture_keys: list[str],
+    ) -> tuple[list[str], list[str]]:
         
-        def __init__(
-            self,
-            mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient,
-            database: str,
-            collection: str,
-        ):
-            self.agridfs = gridfs.AsyncGridFS(mongo[database])
-            self.pictures = mongo[database]["pictures"]
+        tweezer_pic_keys = []
+        other_pic_keys = []
         
-        async def __aenter__(self):
-            return self
-        
-        async def __aexit__(self, exc_type, exc_val, exc_tb):
-            pass # close active connections here; mongo is closed externally
-        
-        async def __call__(self, doc: dict) -> dict:
+        for k in picture_keys:
+            tweezer_pic_match = self.tweezer_pic_pattern.match(k)
             
-            r"""Loads `ObjectId`-references from MongoDB, e.g. camera pictures."""
-            
-            if isinstance(doc["pictures"], bson.objectid.ObjectId):
-                doc["pictures"] = await self.pictures.find_one({"_id": doc["pictures"]}, projection=pic_projection)
-            
-            return doc ### comment out this line if you want to resolve the links below ###
-            
-            for d in [doc["parameters"]]:
-                for k, v in d.items():
-                    if k in ["_id", "_data_id"]:
+            if bool(tweezer_pic_match):
+                if self.tweezer_pic_incl_filtering:
+                    idx, cam = tweezer_pic_match.group("index", "camera")
+                    if int(idx) not in self.tweezer_pic_include[cam]:
                         continue
-                    elif isinstance(v, bson.objectid.ObjectId):
-                        async with (await self.agridfs.get(v)) as grid_out:
-                            d[k] = await grid_out.read() # bytes
+                if self.tweezer_pic_excl_filtering:
+                    idx, cam = tweezer_pic_match.group("index", "camera")
+                    if int(idx) in self.tweezer_pic_exclude[cam]:
+                        continue
+                tweezer_pic_keys.append(k)
+            else:
+                other_pic_keys.append(k)
         
-            for k, v in doc.items():
-                if k in ["_id", "_data_id", "pictures", "parameters"]:
-                    continue
-                elif isinstance(v, bson.objectid.ObjectId):
-                    async with (await self.agridfs.get(v)) as grid_out:
-                        doc[k] = await grid_out.read() # bytes
-            
-            return doc
+        return tweezer_pic_keys, other_pic_keys
 
-    return LinkResolver
+
+    async def apply_cache(
+        self,
+        doc: dict,
+        tweezer_pic_keys: list[str],
+    ) -> tuple[dict, list[str]]:
+        
+        cache_docs = await self.cache.find(
+            filter = {
+                "pictures_id": doc["pictures"],
+                "picture_key": {"$in": tweezer_pic_keys},
+                "extract_code_hash": self.extract_code_hash,
+                "extract_kwargs_hash": self.extract_kwargs_hash,
+            },
+            projection = {"_id": False, "picture_key": True, "extracted": True},
+        ).to_list()
+        
+        # TODO: propagate to client
+        assert len(cache_docs) <= len(tweezer_pic_keys), f"tweezer_pic_keys = {tweezer_pic_keys},\ncache_docs = {cache_docs}"
+        
+        cache_hits = []
+        for c_doc in cache_docs:
+            cache_hits.append(c_doc["picture_key"])
+            for k,v in c_doc["extracted"]:
+                doc[k] = v
+        
+        cache_misses = [k for k in tweezer_pic_keys if k not in cache_hits]
+        
+        return doc, cache_misses
+    
+    
+    async def __call__(self, doc: dict) -> dict:
+        
+        r"""Loads `ObjectId`-references from MongoDB, e.g. camera pictures."""
+        
+        tweezer_pic_keys, other_pic_keys = manage_picture_keys(doc["picture_keys"])
+        
+        if self.use_cache and len(tweezer_pic_keys) > 0:
+            doc, tweezer_pic_keys = await apply_cache(doc, tweezer_pic_keys)
+        
+        fetch_keys = tweezer_pic_keys + other_pic_keys
+        
+        if fetch_keys:
+            doc["pictures"] = await self.pictures.find_one(
+                filter = {"_id": doc["pictures"]},
+                projection = {"_id": False} | {k: True for k in fetch_keys},
+            )
+        else:
+            del doc["pictures"]
+        
+        # for d in [doc["parameters"]]:
+        #     for k, v in d.items():
+        #         if k in ["_id", "_data_id"]:
+        #             continue
+        #         elif isinstance(v, bson.objectid.ObjectId):
+        #             async with (await self.agridfs.get(v)) as grid_out:
+        #                 d[k] = await grid_out.read() # bytes
+        
+        # for k, v in doc.items():
+        #     if k in ["_id", "_data_id", "pictures", "parameters"]:
+        #         continue
+        #     elif isinstance(v, bson.objectid.ObjectId):
+        #         async with (await self.agridfs.get(v)) as grid_out:
+        #             doc[k] = await grid_out.read() # bytes
+        
+        return doc

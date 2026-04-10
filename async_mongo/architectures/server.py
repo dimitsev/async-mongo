@@ -108,7 +108,7 @@ class ProcessingService:
         loading_queue = asyncio.Queue(maxsize=self._loading_queue_size)
         processing_queue = asyncio.Queue(maxsize=self._processing_queue_size)
         loop = self._loop
-
+        
         async def producer():
             async with coll.find(**find_kwargs) as cursor:
                 async for doc in cursor:
@@ -116,7 +116,7 @@ class ProcessingService:
                     with self._lock:
                         self._progress["producer"] += 1
                 await loading_queue.put(None)
-
+        
         async def resolver():
             sem = asyncio.Semaphore(self._resolver_concurrency)
             async with link_resolver(mongo, database, collection) as resolve:
