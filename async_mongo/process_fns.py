@@ -2,6 +2,10 @@ import typing
 import pickle
 import re
 import time
+import hashlib
+import inspect
+
+import numpy as np
 
 
 def visualize_nested_dict(
@@ -67,12 +71,49 @@ def unpickle(doc: dict) -> dict:
     return doc
 
 
+def _canonicalize_for_hash(obj) -> bytes:
+    r"""Serialize arbitrary kwargs into bytes that are identical for value-equal
+    inputs. Numpy arrays are serialized as (shape, dtype, bytes) so that two
+    arrays with the same shape, dtype and contents hash identically regardless
+    of memory layout."""
+    if isinstance(obj, np.ndarray):
+        return b"ndarray|" + repr(obj.shape).encode() + b"|" + obj.dtype.str.encode() + b"|" + obj.tobytes()
+    if isinstance(obj, dict):
+        parts = [b"dict|"]
+        for k in sorted(obj.keys(), key=lambda x: repr(x)):
+            parts.append(repr(k).encode())
+            parts.append(b":")
+            parts.append(_canonicalize_for_hash(obj[k]))
+            parts.append(b";")
+        return b"".join(parts)
+    if isinstance(obj, (list, tuple)):
+        head = b"list|" if isinstance(obj, list) else b"tuple|"
+        return head + b",".join(_canonicalize_for_hash(x) for x in obj)
+    return repr(obj).encode()
+
+
+def compute_extract_hashes(
+    extract_fn_factory: typing.Callable,
+    extract_fn_kwargs: dict,
+) -> tuple[str, str]:
+    r"""Central hash computation used by `find_and_process` to tag cache
+    entries. `code_hash` is derived from the Python source of the factory
+    function itself (i.e. the `def get_extract_...` body, including all
+    branches) so any edit to the extraction logic busts the cache. `kwargs_hash`
+    is derived from a canonicalized repr of the kwargs passed to the factory."""
+    source = inspect.getsource(extract_fn_factory).encode()
+    code_hash = hashlib.sha256(source).hexdigest()[:16]
+    blob = _canonicalize_for_hash(extract_fn_kwargs)
+    kwargs_hash = hashlib.sha256(blob).hexdigest()[:16]
+    return code_hash, kwargs_hash
+
+
 def get_process_fn(
-    extract_fn = None, # per-picture extractor object: .matches(key), __call__(doc, pic_key) -> dict, .code_hash, .kwargs_hash
+    extract_fn: typing.Callable = None, # closure `(doc, pic_key) -> extracted_dict` with a `.matches(key)` attribute
     toss_keys: list[str] = [], # these keys are deleted; accepts regex
     keep_keys: list[str] = [], # **only** these keys are kept; accepts regex; **overrides** `toss_keys`!
     record_processing_time: bool = False,
-    cache_sink: typing.Callable[[dict], None] = None, # thread-safe callable that accepts a cache entry dict; None disables cache writes
+    cache_sink: typing.Callable = None, # thread-safe `(pictures_id, pic_key, extracted) -> None`; None disables cache writes
 ) -> typing.Callable:
 
     if len(keep_keys) > 0:
@@ -92,9 +133,6 @@ def get_process_fn(
             return True
 
     has_extract = extract_fn is not None and hasattr(extract_fn, "matches")
-    if has_extract:
-        code_hash = extract_fn.code_hash
-        kwargs_hash = extract_fn.kwargs_hash
 
     def _process(doc: dict) -> dict:
 
@@ -115,13 +153,7 @@ def get_process_fn(
                     doc.setdefault("extract_errors", {})[pic_key] = repr(e)
                     continue
                 if cache_sink is not None and pictures_id is not None:
-                    cache_sink({
-                        "pictures_id": pictures_id,
-                        "picture_key": pic_key.removeprefix("pictures."),
-                        "extract_code_hash": code_hash,
-                        "extract_kwargs_hash": kwargs_hash,
-                        "extracted": extracted,
-                    })
+                    cache_sink(pictures_id, pic_key, extracted)
 
         doc = {k: v for k, v in doc.items() if keep(k)}
 

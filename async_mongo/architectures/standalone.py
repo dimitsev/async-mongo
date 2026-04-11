@@ -7,6 +7,8 @@ import psutil
 import pymongo.asynchronous.mongo_client
 from tqdm.auto import tqdm
 
+from ..process_fns import compute_extract_hashes
+
 
 class _dummy_LinkResolver:
     
@@ -45,9 +47,12 @@ async def find_and_process(
     mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient, # open mongo async connection
     database: str,
     collection: str,
+    cache_collection: str,
     link_resolver: str|type = "dummy",
     process_fn: str|typing.Callable = "dummy",
-    process_fn_factory: typing.Callable = None, # optional: (cache_sink) -> process_fn; used when caching extract_fn output
+    process_fn_factory: typing.Callable = None, # (extract_fn, cache_sink) -> process_fn; used together with extract_fn_factory
+    extract_fn_factory: typing.Callable = None, # e.g. `get_extract_tweezers`; the `def get_extract_...(...)` function itself
+    extract_fn_kwargs: dict = None, # kwargs passed to `extract_fn_factory`; also used to compute `kwargs_hash`
     n_semaphore_resolver: int = 128, # maximum number of concurrent network fetches by `link_resolver`
     n_threads_consumer: int = None, # number of child threads that will execute `process_fn(doc)`
     show_producer_progress: bool = True,
@@ -67,7 +72,6 @@ async def find_and_process(
         n_threads_consumer = psutil.cpu_count(logical=False)-1 # leave one physical core free for the main thread
     
     coll = mongo[database][collection]
-    cache_coll = mongo[database]["cache"]
 
     # Logically, `pymongo.collection.Collection.count_documents()`
     # should accept the same kwargs as `.find()`, but it doesn't.
@@ -77,15 +81,57 @@ async def find_and_process(
 
     loading_queue = asyncio.Queue() # experiment shot docs are small, so we can load all of them at once
     processing_queue = asyncio.Queue(maxsize=1000) # pictures are large, so we never keep more than `maxsize` in memory
-    cache_queue = asyncio.Queue() # unbounded: cache entries are small and threads must never block on the handoff
     loop = asyncio.get_running_loop()
 
-    def cache_sink(entry: dict) -> None:
-        # fire-and-forget: consumer threads never block on cache writes
-        loop.call_soon_threadsafe(cache_queue.put_nowait, entry)
+    # ---- Central cache orchestration ----
+    # The cache pipeline (hashing, cache_sink, cache_writer) is only active if
+    # the caller passes an `extract_fn_factory` AND does not keep raw pictures.
+    extract_fn_kwargs = extract_fn_kwargs or {}
+    use_cache = (
+        extract_fn_factory is not None
+        and not extract_fn_kwargs.get("keep_pictures", False)
+    )
+
+    if extract_fn_factory is not None:
+        extract_fn = extract_fn_factory(**extract_fn_kwargs)
+    else:
+        extract_fn = None
+
+    if use_cache:
+        extract_code_hash, extract_kwargs_hash = compute_extract_hashes(extract_fn_factory, extract_fn_kwargs)
+        cache_coll = mongo[database][cache_collection]
+        cache_queue = asyncio.Queue() # unbounded: cache entries are small and threads must never block on the handoff
+
+        def cache_sink(pictures_id, pic_key: str, extracted: dict) -> None:
+            # fire-and-forget: consumer threads never block on cache writes
+            entry = {
+                "pictures_id": pictures_id,
+                "picture_key": pic_key.removeprefix("pictures."),
+                "extract_code_hash": extract_code_hash,
+                "extract_kwargs_hash": extract_kwargs_hash,
+                "extracted": extracted,
+            }
+            loop.call_soon_threadsafe(cache_queue.put_nowait, entry)
+    else:
+        extract_code_hash = ""
+        extract_kwargs_hash = ""
+        cache_coll = None
+        cache_queue = None
+        cache_sink = None
 
     if process_fn_factory is not None:
-        process_fn = process_fn_factory(cache_sink)
+        process_fn = process_fn_factory(extract_fn=extract_fn, cache_sink=cache_sink)
+
+    # `link_resolver` receives the cache-identifying kwargs only when we are
+    # using an extract_fn at all; the dummy resolver does not accept them.
+    if extract_fn_factory is not None:
+        link_resolver_kwargs = {
+            "keep_pictures": extract_fn_kwargs.get("keep_pictures", False),
+            "extract_code_hash": extract_code_hash,
+            "extract_kwargs_hash": extract_kwargs_hash,
+        }
+    else:
+        link_resolver_kwargs = {}
     # Note: `asyncio.Queue().get()` and `asyncio.Queue().put()` do not serialize objects
     #        they only copy references (pointers) around, so they are lightning fast
     
@@ -101,14 +147,15 @@ async def find_and_process(
         sem = asyncio.Semaphore(n_semaphore_resolver)
         
         with tqdm(total=n_docs, desc="pictures (network-limited)", position=1, leave=True, disable=not show_resolver_progress) as bar:
-            async with link_resolver(mongo, database, collection) as resolve:
-                pending = set()
+            async with link_resolver(mongo, database, collection, **link_resolver_kwargs) as resolve:
                 
                 async def resolve_and_enqueue(doc):
                     async with sem:
                         doc_resolved = await resolve(doc)
                     await processing_queue.put(doc_resolved)
                     bar.update(1)
+                
+                pending = set()
                 
                 while True:
                     doc = await loading_queue.get()
@@ -149,11 +196,11 @@ async def find_and_process(
             return results
         finally:
             # always signal cache_writer so it cannot hang if the consumer raises
-            await cache_queue.put(None)
+            if use_cache:
+                await cache_queue.put(None)
 
     async def cache_writer() -> None:
         batch = []
-        deadline = None
         while True:
             if not batch:
                 entry = await cache_queue.get()
@@ -168,9 +215,8 @@ async def find_and_process(
                 except asyncio.TimeoutError:
                     await cache_coll.insert_many(batch)
                     batch = []
-                    deadline = None
                     continue
-                if entry is None:
+                if entry is None: # exit condition
                     await cache_coll.insert_many(batch)
                     batch = []
                     break
@@ -178,8 +224,11 @@ async def find_and_process(
                 if len(batch) >= CACHE_BATCH_SIZE:
                     await cache_coll.insert_many(batch)
                     batch = []
-                    deadline = None
         if batch:
             await cache_coll.insert_many(batch)
 
-    return (await asyncio.gather(producer(), resolver(), consumer(), cache_writer()))[2]
+    tasks = [producer(), resolver(), consumer()]
+    consumer_idx = 2
+    if use_cache:
+        tasks.append(cache_writer())
+    return (await asyncio.gather(*tasks))[consumer_idx]

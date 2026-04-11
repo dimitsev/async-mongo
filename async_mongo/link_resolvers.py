@@ -20,17 +20,12 @@ class LinkResolver:
         # (You can give numbers that don't exist in the database; they have no effect.)
         ### CACHE-RELATED ARGUMENTS ###
         keep_pictures: bool = False, # used in `extract_fn`; if True, cache is not used
-        extract_fn = None, # extract_fn object exposing .code_hash and .kwargs_hash; single source of truth
         extract_code_hash: str = "",
         extract_kwargs_hash: str = "",
     ):
         # instantiate mongo objects here; no need to clean them up
         self.pictures = mongo[database]["pictures"]
         self.cache = mongo[database]["cache"]
-
-        if extract_fn is not None:
-            extract_code_hash = getattr(extract_fn, "code_hash", extract_code_hash)
-            extract_kwargs_hash = getattr(extract_fn, "kwargs_hash", extract_kwargs_hash)
         # self.agridfs = gridfs.AsyncGridFS(mongo[database])
         
         self.tweezer_pic_pattern = re.compile(r"^tweezer_pic_(?P<index>\d+)_(?P<camera>\w+)$")
