@@ -14,6 +14,8 @@ from sipyco.pc_rpc import Server as RPCServer
 from find_and_process import _default_LinkResolver, _default_process_fn
 
 FRAME_HEADER = struct.Struct("!I")
+CACHE_BATCH_SIZE = 100
+CACHE_BATCH_TIMEOUT = 0.5
 
 
 class ProcessingService:
@@ -95,6 +97,7 @@ class ProcessingService:
     async def _find_and_process(self, mongo, database, collection,
                                  link_resolver, process_fn, n_threads, **find_kwargs):
         coll = mongo[database][collection]
+        cache_coll = mongo[database]["cache"]
         count_allowed = ["skip", "limit", "collation", "hint"]
         count_kwargs = {k: v for k, v in find_kwargs.items() if k in count_allowed}
         n_docs = await coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
@@ -107,7 +110,16 @@ class ProcessingService:
 
         loading_queue = asyncio.Queue(maxsize=self._loading_queue_size)
         processing_queue = asyncio.Queue(maxsize=self._processing_queue_size)
+        cache_queue = asyncio.Queue() # unbounded: cache entries are small and threads must never block on the handoff
         loop = self._loop
+
+        def cache_sink(entry: dict) -> None:
+            # fire-and-forget: consumer threads never block on cache writes
+            loop.call_soon_threadsafe(cache_queue.put_nowait, entry)
+
+        # `process_fn` may be a factory awaiting a cache_sink. Call it if so.
+        if callable(process_fn) and getattr(process_fn, "is_process_fn_factory", False):
+            process_fn = process_fn(cache_sink)
         
         async def producer():
             async with coll.find(**find_kwargs) as cursor:
@@ -142,26 +154,61 @@ class ProcessingService:
                 await processing_queue.put(None)
 
         async def consumer():
-            with ThreadPoolExecutor(max_workers=n_threads) as executor:
-                futures = []
-                while True:
-                    doc = await processing_queue.get()
-                    if doc is None:
+            try:
+                with ThreadPoolExecutor(max_workers=n_threads) as executor:
+                    futures = []
+                    while True:
+                        doc = await processing_queue.get()
+                        if doc is None:
+                            break
+
+                        def process_and_append(d):
+                            result = process_fn(d)
+                            data = pickle.dumps(result)
+                            asyncio.run_coroutine_threadsafe(
+                                self._stream_queue.put(data), loop
+                            ).result()
+                            with self._lock:
+                                self._progress["consumer"] += 1
+
+                        futures.append(loop.run_in_executor(executor, process_and_append, doc))
+                    await asyncio.gather(*futures)
+            finally:
+                # always signal cache_writer so it cannot hang if the consumer raises
+                await cache_queue.put(None)
+
+        async def cache_writer():
+            batch = []
+            deadline = None
+            while True:
+                if not batch:
+                    entry = await cache_queue.get()
+                    if entry is None:
                         break
+                    batch.append(entry)
+                    deadline = loop.time() + CACHE_BATCH_TIMEOUT
+                else:
+                    remaining = max(0.0, deadline - loop.time())
+                    try:
+                        entry = await asyncio.wait_for(cache_queue.get(), timeout=remaining)
+                    except asyncio.TimeoutError:
+                        await cache_coll.insert_many(batch)
+                        batch = []
+                        deadline = None
+                        continue
+                    if entry is None:
+                        await cache_coll.insert_many(batch)
+                        batch = []
+                        break
+                    batch.append(entry)
+                    if len(batch) >= CACHE_BATCH_SIZE:
+                        await cache_coll.insert_many(batch)
+                        batch = []
+                        deadline = None
+            if batch:
+                await cache_coll.insert_many(batch)
 
-                    def process_and_append(d):
-                        result = process_fn(d)
-                        data = pickle.dumps(result)
-                        asyncio.run_coroutine_threadsafe(
-                            self._stream_queue.put(data), loop
-                        ).result()
-                        with self._lock:
-                            self._progress["consumer"] += 1
-
-                    futures.append(loop.run_in_executor(executor, process_and_append, doc))
-                await asyncio.gather(*futures)
-
-        await asyncio.gather(producer(), resolver(), consumer())
+        await asyncio.gather(producer(), resolver(), consumer(), cache_writer())
 
 
 def main():

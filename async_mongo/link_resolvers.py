@@ -1,4 +1,5 @@
 import typing
+import re
 
 import pymongo.asynchronous.mongo_client
 # import gridfs
@@ -19,12 +20,17 @@ class LinkResolver:
         # (You can give numbers that don't exist in the database; they have no effect.)
         ### CACHE-RELATED ARGUMENTS ###
         keep_pictures: bool = False, # used in `extract_fn`; if True, cache is not used
+        extract_fn = None, # extract_fn object exposing .code_hash and .kwargs_hash; single source of truth
         extract_code_hash: str = "",
         extract_kwargs_hash: str = "",
     ):
         # instantiate mongo objects here; no need to clean them up
         self.pictures = mongo[database]["pictures"]
         self.cache = mongo[database]["cache"]
+
+        if extract_fn is not None:
+            extract_code_hash = getattr(extract_fn, "code_hash", extract_code_hash)
+            extract_kwargs_hash = getattr(extract_fn, "kwargs_hash", extract_kwargs_hash)
         # self.agridfs = gridfs.AsyncGridFS(mongo[database])
         
         self.tweezer_pic_pattern = re.compile(r"^tweezer_pic_(?P<index>\d+)_(?P<camera>\w+)$")
@@ -49,17 +55,20 @@ class LinkResolver:
     
     async def __call__(self, doc: dict) -> dict:
         # resolve links inside `doc`, such as ObjectIds
-        
+
         tweezer_pic_keys, other_pic_keys = self.manage_picture_keys(doc["picture_keys"])
-        
+
+        # preserve the pictures ObjectId for cache writers downstream
+        doc["_pictures_id"] = doc["pictures"]
+
         if self.use_cache and len(tweezer_pic_keys) > 0:
             doc, tweezer_pic_keys = await self.apply_cache(doc, tweezer_pic_keys)
-        
+
         fetch_keys = tweezer_pic_keys + other_pic_keys
-        
+
         if fetch_keys:
             doc["pictures"] = await self.pictures.find_one(
-                filter = {"_id": doc["pictures"]},
+                filter = {"_id": doc["_pictures_id"]},
                 projection = {"_id": False} | {k: True for k in fetch_keys},
             )
         else:
@@ -118,20 +127,20 @@ class LinkResolver:
         
         cache_docs = await self.cache.find(
             filter = {
-                "pictures_id": doc["pictures"],
+                "pictures_id": doc["_pictures_id"],
                 "picture_key": {"$in": tweezer_pic_keys},
                 "extract_code_hash": self.extract_code_hash,
                 "extract_kwargs_hash": self.extract_kwargs_hash,
             },
             projection = {"_id": False, "picture_key": True, "extracted": True},
         ).to_list()
-        
+
         assert len(cache_docs) <= len(tweezer_pic_keys), f"tweezer_pic_keys = {tweezer_pic_keys},\ncache_docs = {cache_docs}"
-        
+
         cache_hits = []
         for c_doc in cache_docs:
             cache_hits.append(c_doc["picture_key"])
-            for k,v in c_doc["extracted"]:
+            for k, v in c_doc["extracted"].items():
                 doc[k] = v
         
         cache_misses = [k for k in tweezer_pic_keys if k not in cache_hits]
