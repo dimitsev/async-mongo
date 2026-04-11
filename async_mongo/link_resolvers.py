@@ -1,3 +1,5 @@
+import typing
+
 import pymongo.asynchronous.mongo_client
 # import gridfs
 # import bson
@@ -7,27 +9,30 @@ class LinkResolver:
     
     def __init__(
         self,
-        mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient,
+        mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient, # is handled externally; no need to close
         database: str,
         collection: str,
         ### PROJECTION-RELATED ARGUMENTS ###
-        # You can give numbers that don't exist in the database; they have no effect.
+        tweezer_pic_camera: typing.Literal["all", "bottom", "top"] = "all", # **only** pictures from these cameras leave the Mongo server
         tweezer_pic_exclude: dict[str, list[int]] = {"bottom": [], "top": []}, # these pictures never leave the Mongo server
-        tweezer_pic_include: dict[str, list[int]] = {"bottom": [], "top": []}, # **only** these pictures leave the Mongo server; **overrides** `tweezer_pic_exclude`!
+        tweezer_pic_include: dict[str, list[int]] = {"bottom": [], "top": []}, # **only** these pictures leave the Mongo server (default does not filter)
+        # (You can give numbers that don't exist in the database; they have no effect.)
         ### CACHE-RELATED ARGUMENTS ###
         keep_pictures: bool = False, # used in `extract_fn`; if True, cache is not used
         extract_code_hash: str = "",
         extract_kwargs_hash: str = "",
     ):
+        # instantiate mongo objects here; no need to clean them up
         self.pictures = mongo[database]["pictures"]
         self.cache = mongo[database]["cache"]
         # self.agridfs = gridfs.AsyncGridFS(mongo[database])
         
-        self.tweezer_pic_include = tweezer_pic_include
-        self.tweezer_pic_exclude = tweezer_pic_exclude
-        self.tweezer_pic_incl_filtering = any([len(l) > 0 for l in tweezer_pic_include.values()])
-        self.tweezer_pic_excl_filtering = any([len(l) > 0 for l in tweezer_pic_exclude.values()]) and not self.tweezer_pic_incl_filtering
         self.tweezer_pic_pattern = re.compile(r"^tweezer_pic_(?P<index>\d+)_(?P<camera>\w+)$")
+        self.tweezer_pic_camera = {cam: (tweezer_pic_camera in ["all", cam]) for cam in ["bottom", "top"]}
+        self.tweezer_pic_exclude = tweezer_pic_exclude
+        self.tweezer_pic_include = tweezer_pic_include
+        self.tweezer_pic_excl_filtering = any([len(l) > 0 for l in tweezer_pic_exclude.values()])
+        self.tweezer_pic_incl_filtering = any([len(l) > 0 for l in tweezer_pic_include.values()])
         
         self.use_cache = not keep_pictures
         self.extract_code_hash = extract_code_hash
@@ -35,78 +40,20 @@ class LinkResolver:
     
     
     async def __aenter__(self):
-        return self
+        return self # open other connections here
     
     
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         pass # close active connections here; mongo is closed externally
     
     
-    def manage_picture_keys(
-        self,
-        picture_keys: list[str],
-    ) -> tuple[list[str], list[str]]:
-        
-        tweezer_pic_keys = []
-        other_pic_keys = []
-        
-        for k in picture_keys:
-            tweezer_pic_match = self.tweezer_pic_pattern.match(k)
-            
-            if bool(tweezer_pic_match):
-                if self.tweezer_pic_incl_filtering:
-                    idx, cam = tweezer_pic_match.group("index", "camera")
-                    if int(idx) not in self.tweezer_pic_include[cam]:
-                        continue
-                if self.tweezer_pic_excl_filtering:
-                    idx, cam = tweezer_pic_match.group("index", "camera")
-                    if int(idx) in self.tweezer_pic_exclude[cam]:
-                        continue
-                tweezer_pic_keys.append(k)
-            else:
-                other_pic_keys.append(k)
-        
-        return tweezer_pic_keys, other_pic_keys
-
-
-    async def apply_cache(
-        self,
-        doc: dict,
-        tweezer_pic_keys: list[str],
-    ) -> tuple[dict, list[str]]:
-        
-        cache_docs = await self.cache.find(
-            filter = {
-                "pictures_id": doc["pictures"],
-                "picture_key": {"$in": tweezer_pic_keys},
-                "extract_code_hash": self.extract_code_hash,
-                "extract_kwargs_hash": self.extract_kwargs_hash,
-            },
-            projection = {"_id": False, "picture_key": True, "extracted": True},
-        ).to_list()
-        
-        # TODO: propagate to client
-        assert len(cache_docs) <= len(tweezer_pic_keys), f"tweezer_pic_keys = {tweezer_pic_keys},\ncache_docs = {cache_docs}"
-        
-        cache_hits = []
-        for c_doc in cache_docs:
-            cache_hits.append(c_doc["picture_key"])
-            for k,v in c_doc["extracted"]:
-                doc[k] = v
-        
-        cache_misses = [k for k in tweezer_pic_keys if k not in cache_hits]
-        
-        return doc, cache_misses
-    
-    
     async def __call__(self, doc: dict) -> dict:
+        # resolve links inside `doc`, such as ObjectIds
         
-        r"""Loads `ObjectId`-references from MongoDB, e.g. camera pictures."""
-        
-        tweezer_pic_keys, other_pic_keys = manage_picture_keys(doc["picture_keys"])
+        tweezer_pic_keys, other_pic_keys = self.manage_picture_keys(doc["picture_keys"])
         
         if self.use_cache and len(tweezer_pic_keys) > 0:
-            doc, tweezer_pic_keys = await apply_cache(doc, tweezer_pic_keys)
+            doc, tweezer_pic_keys = await self.apply_cache(doc, tweezer_pic_keys)
         
         fetch_keys = tweezer_pic_keys + other_pic_keys
         
@@ -134,3 +81,59 @@ class LinkResolver:
         #             doc[k] = await grid_out.read() # bytes
         
         return doc
+    
+    
+    def manage_picture_keys(
+        self,
+        picture_keys: list[str],
+    ) -> tuple[list[str], list[str]]:
+        
+        tweezer_pic_keys = []
+        other_pic_keys = []
+        
+        for k in picture_keys:
+            tweezer_pic_match = self.tweezer_pic_pattern.match(k)
+            
+            if bool(tweezer_pic_match):
+                idx, cam = tweezer_pic_match.group("index", "camera")
+                if self.tweezer_pic_excl_filtering:
+                    if int(idx) in self.tweezer_pic_exclude[cam]:
+                        continue
+                if self.tweezer_pic_incl_filtering:
+                    if int(idx) not in self.tweezer_pic_include[cam]:
+                        continue
+                if self.tweezer_pic_camera(cam):
+                    tweezer_pic_keys.append(k)
+            else:
+                other_pic_keys.append(k)
+        
+        return tweezer_pic_keys, other_pic_keys
+
+
+    async def apply_cache(
+        self,
+        doc: dict,
+        tweezer_pic_keys: list[str],
+    ) -> tuple[dict, list[str]]:
+        
+        cache_docs = await self.cache.find(
+            filter = {
+                "pictures_id": doc["pictures"],
+                "picture_key": {"$in": tweezer_pic_keys},
+                "extract_code_hash": self.extract_code_hash,
+                "extract_kwargs_hash": self.extract_kwargs_hash,
+            },
+            projection = {"_id": False, "picture_key": True, "extracted": True},
+        ).to_list()
+        
+        assert len(cache_docs) <= len(tweezer_pic_keys), f"tweezer_pic_keys = {tweezer_pic_keys},\ncache_docs = {cache_docs}"
+        
+        cache_hits = []
+        for c_doc in cache_docs:
+            cache_hits.append(c_doc["picture_key"])
+            for k,v in c_doc["extracted"]:
+                doc[k] = v
+        
+        cache_misses = [k for k in tweezer_pic_keys if k not in cache_hits]
+        
+        return doc, cache_misses
