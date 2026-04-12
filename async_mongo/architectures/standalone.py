@@ -7,7 +7,7 @@ import psutil
 import pymongo.asynchronous.mongo_client
 from tqdm.auto import tqdm
 
-from ..process_fns import compute_extract_hashes
+from ..cache import compute_extract_hashes, make_cache_sink, cache_writer
 
 
 class _dummy_LinkResolver:
@@ -37,10 +37,6 @@ def _dummy_process_fn(doc: dict) -> dict:
     r"""This function is just a dummy. Write your own in `process_fns.py`!"""
     
     return doc # optimize this function to hold python's GIL as little as possible
-
-
-CACHE_BATCH_SIZE = 100
-CACHE_BATCH_TIMEOUT = 0.5 # seconds
 
 
 async def find_and_process(
@@ -101,17 +97,7 @@ async def find_and_process(
         extract_code_hash, extract_kwargs_hash = compute_extract_hashes(extract_fn_factory, extract_fn_kwargs)
         cache_coll = mongo[database][cache_collection]
         cache_queue = asyncio.Queue() # unbounded: cache entries are small and threads must never block on the handoff
-
-        def cache_sink(pictures_id, pic_key: str, extracted: dict) -> None:
-            # fire-and-forget: consumer threads never block on cache writes
-            entry = {
-                "pictures_id": pictures_id,
-                "picture_key": pic_key.removeprefix("pictures."),
-                "extract_code_hash": extract_code_hash,
-                "extract_kwargs_hash": extract_kwargs_hash,
-                "extracted": extracted,
-            }
-            loop.call_soon_threadsafe(cache_queue.put_nowait, entry)
+        cache_sink = make_cache_sink(loop, cache_queue, extract_code_hash, extract_kwargs_hash)
     else:
         extract_code_hash = ""
         extract_kwargs_hash = ""
@@ -199,36 +185,8 @@ async def find_and_process(
             if use_cache:
                 await cache_queue.put(None)
 
-    async def cache_writer() -> None:
-        batch = []
-        while True:
-            if not batch:
-                entry = await cache_queue.get()
-                if entry is None:
-                    break
-                batch.append(entry)
-                deadline = loop.time() + CACHE_BATCH_TIMEOUT
-            else:
-                remaining = max(0.0, deadline - loop.time())
-                try:
-                    entry = await asyncio.wait_for(cache_queue.get(), timeout=remaining)
-                except asyncio.TimeoutError:
-                    await cache_coll.insert_many(batch)
-                    batch = []
-                    continue
-                if entry is None: # exit condition
-                    await cache_coll.insert_many(batch)
-                    batch = []
-                    break
-                batch.append(entry)
-                if len(batch) >= CACHE_BATCH_SIZE:
-                    await cache_coll.insert_many(batch)
-                    batch = []
-        if batch:
-            await cache_coll.insert_many(batch)
-
     tasks = [producer(), resolver(), consumer()]
     consumer_idx = 2
     if use_cache:
-        tasks.append(cache_writer())
+        tasks.append(cache_writer(cache_queue, cache_coll))
     return (await asyncio.gather(*tasks))[consumer_idx]

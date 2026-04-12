@@ -2,10 +2,6 @@ import typing
 import pickle
 import re
 import time
-import hashlib
-import inspect
-
-import numpy as np
 
 
 def visualize_nested_dict(
@@ -69,43 +65,6 @@ def unpickle(doc: dict) -> dict:
         elif isinstance(v, dict):
             doc[k] = unpickle(v)
     return doc
-
-
-def _canonicalize_for_hash(obj) -> bytes:
-    r"""Serialize arbitrary kwargs into bytes that are identical for value-equal
-    inputs. Numpy arrays are serialized as (shape, dtype, bytes) so that two
-    arrays with the same shape, dtype and contents hash identically regardless
-    of memory layout."""
-    if isinstance(obj, np.ndarray):
-        return b"ndarray|" + repr(obj.shape).encode() + b"|" + obj.dtype.str.encode() + b"|" + obj.tobytes()
-    if isinstance(obj, dict):
-        parts = [b"dict|"]
-        for k in sorted(obj.keys(), key=lambda x: repr(x)):
-            parts.append(repr(k).encode())
-            parts.append(b":")
-            parts.append(_canonicalize_for_hash(obj[k]))
-            parts.append(b";")
-        return b"".join(parts)
-    if isinstance(obj, (list, tuple)):
-        head = b"list|" if isinstance(obj, list) else b"tuple|"
-        return head + b",".join(_canonicalize_for_hash(x) for x in obj)
-    return repr(obj).encode()
-
-
-def compute_extract_hashes(
-    extract_fn_factory: typing.Callable,
-    extract_fn_kwargs: dict,
-) -> tuple[str, str]:
-    r"""Central hash computation used by `find_and_process` to tag cache
-    entries. `code_hash` is derived from the Python source of the factory
-    function itself (i.e. the `def get_extract_...` body, including all
-    branches) so any edit to the extraction logic busts the cache. `kwargs_hash`
-    is derived from a canonicalized repr of the kwargs passed to the factory."""
-    source = inspect.getsource(extract_fn_factory).encode()
-    code_hash = hashlib.sha256(source).hexdigest()[:16]
-    blob = _canonicalize_for_hash(extract_fn_kwargs)
-    kwargs_hash = hashlib.sha256(blob).hexdigest()[:16]
-    return code_hash, kwargs_hash
 
 
 def get_process_fn(
