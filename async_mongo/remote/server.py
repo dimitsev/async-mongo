@@ -1,24 +1,16 @@
 import asyncio
-import atexit
 import pickle
-import signal
 import struct
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import psutil
 import pymongo.asynchronous.mongo_client
-from sipyco.asyncio_tools import atexit_register_coroutine
-from sipyco.pc_rpc import Server as RPCServer
 
-from find_and_process import _default_LinkResolver
-try:
-    from find_and_process import _default_extract_fn_factory
-except ImportError:
-    _default_extract_fn_factory = None
-
-from ..cache import compute_extract_hashes, make_cache_sink, cache_writer
+from ..extract_fns import EXTRACT_FN_FACTORIES
+from ..link_resolvers import get_link_resolver
 from ..process_fns import get_process_fn
+from ..cache import compute_extract_hashes, make_cache_sink, cache_writer
 
 FRAME_HEADER = struct.Struct("!I")
 
@@ -43,11 +35,11 @@ class ProcessingService:
               stream_queue_size: int = 500,
               resolver_concurrency: int = 18,
               cache_collection: str = "cache",
+              extract_fn_factory: str = "dummy",
               extract_fn_kwargs: dict = None,
               toss_keys: list = None,
               keep_keys: list = None,
-              record_processing_time: bool = False,
-              process_fn=None) -> dict:
+              record_processing_time: bool = False) -> dict:
         find_kwargs = find_kwargs or {}
         extract_fn_kwargs = extract_fn_kwargs or {}
         with self._lock:
@@ -60,11 +52,11 @@ class ProcessingService:
         self._processing_queue_size = processing_queue_size
         self._resolver_concurrency = resolver_concurrency
         self._cache_collection = cache_collection
+        self._extract_fn_factory = extract_fn_factory
         self._extract_fn_kwargs = extract_fn_kwargs
         self._toss_keys = toss_keys or []
         self._keep_keys = keep_keys or []
         self._record_processing_time = record_processing_time
-        self._process_fn = process_fn
         self._loop.create_task(self._run(database, collection, find_kwargs, n_threads))
         return {
             "bar_descriptions": {
@@ -99,16 +91,8 @@ class ProcessingService:
             ) as mongo:
                 await self._find_and_process(
                     mongo, database, collection,
-                    link_resolver=_default_LinkResolver,
-                    process_fn=self._process_fn,
-                    extract_fn_factory=_default_extract_fn_factory,
-                    extract_fn_kwargs=self._extract_fn_kwargs,
-                    toss_keys=self._toss_keys,
-                    keep_keys=self._keep_keys,
-                    record_processing_time=self._record_processing_time,
-                    cache_collection=self._cache_collection,
+                    find_kwargs=find_kwargs,
                     n_threads=n_threads,
-                    **find_kwargs,
                 )
         except Exception as e:
             with self._lock:
@@ -119,13 +103,9 @@ class ProcessingService:
             await self._stream_queue.put(None)
 
     async def _find_and_process(self, mongo, database, collection,
-                                 link_resolver, process_fn,
-                                 extract_fn_factory, extract_fn_kwargs,
-                                 toss_keys, keep_keys, record_processing_time,
-                                 cache_collection, n_threads, **find_kwargs):
+                                 find_kwargs, n_threads):
         coll = mongo[database][collection]
-        count_allowed = ["skip", "limit", "collation", "hint"]
-        count_kwargs = {k: v for k, v in find_kwargs.items() if k in count_allowed}
+        count_kwargs = {k: v for k, v in find_kwargs.items() if k in ["skip", "limit", "collation", "hint"]}
         n_docs = await coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
 
         with self._lock:
@@ -139,21 +119,19 @@ class ProcessingService:
         loop = self._loop
 
         # ---- Central cache orchestration ----
-        extract_fn_kwargs = extract_fn_kwargs or {}
+        extract_fn_kwargs = self._extract_fn_kwargs or {}
+        factory = EXTRACT_FN_FACTORIES[self._extract_fn_factory]
+        extract_fn = factory(**extract_fn_kwargs)
+
         use_cache = (
-            extract_fn_factory is not None
+            self._extract_fn_factory == "tweezers"
             and not extract_fn_kwargs.get("keep_pictures", False)
         )
 
-        if extract_fn_factory is not None:
-            extract_fn = extract_fn_factory(**extract_fn_kwargs)
-        else:
-            extract_fn = None
-
         if use_cache:
-            extract_code_hash, extract_kwargs_hash = compute_extract_hashes(extract_fn_factory, extract_fn_kwargs)
-            cache_coll = mongo[database][cache_collection]
-            cache_queue = asyncio.Queue() # unbounded: cache entries are small and threads must never block on the handoff
+            extract_code_hash, extract_kwargs_hash = compute_extract_hashes(factory, extract_fn_kwargs)
+            cache_coll = mongo[database][self._cache_collection]
+            cache_queue = asyncio.Queue()
             cache_sink = make_cache_sink(loop, cache_queue, extract_code_hash, extract_kwargs_hash)
         else:
             extract_code_hash = ""
@@ -162,24 +140,26 @@ class ProcessingService:
             cache_queue = None
             cache_sink = None
 
-        if process_fn is None:
-            process_fn = get_process_fn(
-                extract_fn=extract_fn,
-                toss_keys=toss_keys,
-                keep_keys=keep_keys,
-                record_processing_time=record_processing_time,
-                cache_sink=cache_sink,
-            )
+        process_fn = get_process_fn(
+            extract_fn=extract_fn,
+            toss_keys=self._toss_keys,
+            keep_keys=self._keep_keys,
+            record_processing_time=self._record_processing_time,
+            cache_sink=cache_sink,
+        )
 
-        if extract_fn_factory is not None:
-            link_resolver_kwargs = {
-                "keep_pictures": extract_fn_kwargs.get("keep_pictures", False),
-                "extract_code_hash": extract_code_hash,
-                "extract_kwargs_hash": extract_kwargs_hash,
-            }
-        else:
+        if self._extract_fn_factory != "dummy":
+            link_resolver = get_link_resolver(
+                keep_pictures=extract_fn_kwargs.get("keep_pictures", False),
+                extract_code_hash=extract_code_hash,
+                extract_kwargs_hash=extract_kwargs_hash,
+            )
             link_resolver_kwargs = {}
-        
+        else:
+            from ..link_resolvers import _DummyLinkResolver
+            link_resolver = _DummyLinkResolver
+            link_resolver_kwargs = {}
+
         async def producer():
             async with coll.find(**find_kwargs) as cursor:
                 async for doc in cursor:
@@ -187,7 +167,7 @@ class ProcessingService:
                     with self._lock:
                         self._progress["producer"] += 1
                 await loading_queue.put(None)
-        
+
         async def resolver():
             sem = asyncio.Semaphore(self._resolver_concurrency)
             async with link_resolver(mongo, database, collection, **link_resolver_kwargs) as resolve:
@@ -233,7 +213,6 @@ class ProcessingService:
                         futures.append(loop.run_in_executor(executor, process_and_append, doc))
                     await asyncio.gather(*futures)
             finally:
-                # always signal cache_writer so it cannot hang if the consumer raises
                 if use_cache:
                     await cache_queue.put(None)
 
@@ -241,32 +220,3 @@ class ProcessingService:
         if use_cache:
             tasks.append(cache_writer(cache_queue, cache_coll))
         await asyncio.gather(*tasks)
-
-
-def main():
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    atexit.register(loop.close)
-
-    service = ProcessingService(loop, mongo_ip="127.0.0.1", mongo_port=27017)
-
-    rpc_server = RPCServer({"processing": service}, allow_parallel=True)
-    loop.run_until_complete(rpc_server.start("0.0.0.0", 5000))
-    atexit_register_coroutine(rpc_server.stop, loop=loop)
-
-    stream_server = loop.run_until_complete(
-        asyncio.start_server(service._handle_stream, "0.0.0.0", 5001)
-    )
-
-    shutdown = asyncio.Event()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, shutdown.set)
-    try:
-        loop.run_until_complete(shutdown.wait())
-    finally:
-        stream_server.close()
-        loop.run_until_complete(stream_server.wait_closed())
-
-
-if __name__ == "__main__":
-    main()

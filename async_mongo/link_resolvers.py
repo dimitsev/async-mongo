@@ -1,5 +1,6 @@
 import typing
 import re
+from functools import partial
 
 import pymongo.asynchronous.mongo_client
 # import gridfs
@@ -106,7 +107,7 @@ class LinkResolver:
                 if self.tweezer_pic_incl_filtering:
                     if int(idx) not in self.tweezer_pic_include[cam]:
                         continue
-                if self.tweezer_pic_camera(cam):
+                if self.tweezer_pic_camera[cam]:
                     tweezer_pic_keys.append(k)
             else:
                 other_pic_keys.append(k)
@@ -141,3 +142,41 @@ class LinkResolver:
         cache_misses = [k for k in tweezer_pic_keys if k not in cache_hits]
         
         return doc, cache_misses
+
+
+class _DummyLinkResolver:
+
+    def __init__(self, mongo, database, collection):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        pass
+
+    async def __call__(self, doc: dict) -> dict:
+        return doc
+
+
+def get_link_resolver(
+    tweezer_pic_camera: typing.Literal["all", "bottom", "top"] = "all",
+    tweezer_pic_exclude: dict[str, list[int]] = None,
+    tweezer_pic_include: dict[str, list[int]] = None,
+    keep_pictures: bool = False,
+    extract_code_hash: str = "",
+    extract_kwargs_hash: str = "",
+):
+    if tweezer_pic_exclude is None:
+        tweezer_pic_exclude = {"bottom": [], "top": []}
+    if tweezer_pic_include is None:
+        tweezer_pic_include = {"bottom": [], "top": []}
+    return partial(
+        LinkResolver,
+        tweezer_pic_camera=tweezer_pic_camera,
+        tweezer_pic_exclude=tweezer_pic_exclude,
+        tweezer_pic_include=tweezer_pic_include,
+        keep_pictures=keep_pictures,
+        extract_code_hash=extract_code_hash,
+        extract_kwargs_hash=extract_kwargs_hash,
+    )

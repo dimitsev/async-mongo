@@ -6,32 +6,33 @@ import signal
 
 import pymongo.asynchronous.mongo_client
 
+from .extract_fns import EXTRACT_FN_FACTORIES
+from .link_resolvers import get_link_resolver, _DummyLinkResolver
+from .process_fns import get_process_fn
+from .cache import compute_extract_hashes, make_cache_sink
 from .local.standalone import find_and_process
 from .remote.client import MongoStreamerClient
 
 
-async def load(
+async def load_local(
     mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient,
     database: str,
     collection: str,
     cache_collection: str = "cache",
-    link_resolver = None, # e.g. `LinkResolver`; pass the class itself, `find_and_process` instantiates it
-    process_fn: typing.Callable = None, # if provided, overrides the internally built `get_process_fn(...)`
-    extract_fn_factory: typing.Callable = None, # e.g. `get_extract_tweezers`
+    extract_fn_factory: str = "dummy",
     extract_fn_kwargs: dict = None,
+    ### user overrides ###
+    link_resolver = None, # if provided, overrides the internally built link resolver
+    process_fn: typing.Callable = None, # if provided, overrides the internally built process_fn
     ### get_process_fn arguments (ignored if `process_fn` is provided) ###
     toss_keys: list[str] = [],
     keep_keys: list[str] = [],
     record_processing_time: bool = False,
-    ### backend selection ###
-    process_on_nas: bool = False, # True → remote (NAS server); False → local standalone
-    ### remote-only arguments (ignored when `process_on_nas=False`) ###
-    server_ip: str = "10.0.0.10",
-    rpc_port: int = 5000,
-    stream_port: int = 5001,
-    n_threads_server: int = None,
-    n_threads_client: int = 1,
-    ### local-only arguments (ignored when `process_on_nas=True`) ###
+    ### get_link_resolver arguments (ignored if `link_resolver` is provided) ###
+    tweezer_pic_camera: typing.Literal["all", "bottom", "top"] = "all",
+    tweezer_pic_exclude: dict[str, list[int]] = None,
+    tweezer_pic_include: dict[str, list[int]] = None,
+    ### pipeline arguments ###
     n_semaphore_resolver: int = 128,
     n_threads_consumer: int = None,
     show_producer_progress: bool = True,
@@ -39,59 +40,105 @@ async def load(
     show_consumer_progress: bool = True,
     **find_kwargs,
 ) -> list[dict]:
-    r"""Load and process documents from MongoDB.
+    r"""Load and process documents from MongoDB using the local standalone pipeline.
 
-    Chooses between the local standalone pipeline and the remote NAS-based
-    pipeline depending on `process_on_nas`.
-
-    Usage example (local)::
+    Usage::
 
         async with pymongo.asynchronous.mongo_client.AsyncMongoClient(ip, port) as mongo:
-            results = await load(mongo=mongo, database="mydb", collection="mycoll")
-
-    Usage example (remote)::
-
-        async with pymongo.asynchronous.mongo_client.AsyncMongoClient(ip, port) as mongo:
-            results = await load(
-                mongo=mongo, database="mydb", collection="mycoll",
-                process_on_nas=True, server_ip="10.0.0.10",
-            )
+            results = await load_local(mongo=mongo, database="mydb", collection="mycoll")
     """
 
-    if process_on_nas:
-        async with MongoStreamerClient(
-            server_ip=server_ip,
-            rpc_port=rpc_port,
-            stream_port=stream_port,
-        ) as client:
-            results = await client.run(
-                database=database,
-                collection=collection,
-                find_kwargs=find_kwargs or None,
-                n_threads_server=n_threads_server,
-                n_threads_client=n_threads_client,
-            )
+    extract_fn_kwargs = extract_fn_kwargs or {}
+    factory = EXTRACT_FN_FACTORIES[extract_fn_factory]
+    extract_fn = factory(**extract_fn_kwargs)
+
+    use_cache = (
+        extract_fn_factory == "tweezers"
+        and not extract_fn_kwargs.get("keep_pictures", False)
+    )
+
+    if use_cache:
+        extract_code_hash, extract_kwargs_hash = compute_extract_hashes(factory, extract_fn_kwargs)
+        cache_coll = mongo[database][cache_collection]
+        cache_queue = asyncio.Queue()
+        loop = asyncio.get_running_loop()
+        cache_sink = make_cache_sink(loop, cache_queue, extract_code_hash, extract_kwargs_hash)
     else:
-        results = await find_and_process(
-            mongo=mongo,
-            database=database,
-            collection=collection,
-            cache_collection=cache_collection,
-            link_resolver=link_resolver,
-            process_fn=process_fn,
-            extract_fn_factory=extract_fn_factory,
-            extract_fn_kwargs=extract_fn_kwargs,
+        extract_code_hash = ""
+        extract_kwargs_hash = ""
+        cache_coll = None
+        cache_queue = None
+        cache_sink = None
+
+    if process_fn is None:
+        process_fn = get_process_fn(
+            extract_fn=extract_fn,
             toss_keys=toss_keys,
             keep_keys=keep_keys,
             record_processing_time=record_processing_time,
-            n_semaphore_resolver=n_semaphore_resolver,
-            n_threads_consumer=n_threads_consumer,
-            show_producer_progress=show_producer_progress,
-            show_resolver_progress=show_resolver_progress,
-            show_consumer_progress=show_consumer_progress,
-            **find_kwargs,
+            cache_sink=cache_sink,
         )
 
+    if link_resolver is None:
+        if extract_fn_factory != "dummy":
+            link_resolver = get_link_resolver(
+                tweezer_pic_camera=tweezer_pic_camera,
+                tweezer_pic_exclude=tweezer_pic_exclude,
+                tweezer_pic_include=tweezer_pic_include,
+                keep_pictures=extract_fn_kwargs.get("keep_pictures", False),
+                extract_code_hash=extract_code_hash,
+                extract_kwargs_hash=extract_kwargs_hash,
+            )
+        else:
+            link_resolver = _DummyLinkResolver
+
+    return await find_and_process(
+        mongo=mongo,
+        database=database,
+        collection=collection,
+        link_resolver=link_resolver,
+        process_fn=process_fn,
+        use_cache=use_cache,
+        cache_coll=cache_coll,
+        cache_queue=cache_queue,
+        n_semaphore_resolver=n_semaphore_resolver,
+        n_threads_consumer=n_threads_consumer,
+        show_producer_progress=show_producer_progress,
+        show_resolver_progress=show_resolver_progress,
+        show_consumer_progress=show_consumer_progress,
+        **find_kwargs,
+    )
+
+
+async def load_remote(
+    database: str,
+    collection: str,
+    server_ip: str = "10.0.0.10",
+    rpc_port: int = 5000,
+    stream_port: int = 5001,
+    n_threads_server: int = None,
+    n_threads_client: int = 1,
+    **find_kwargs,
+) -> list[dict]:
+    r"""Load and process documents via the remote NAS-based pipeline.
+
+    Usage::
+
+        results = await load_remote(database="mydb", collection="mycoll",
+                                    server_ip="10.0.0.10")
+    """
+    async with MongoStreamerClient(
+        server_ip=server_ip,
+        rpc_port=rpc_port,
+        stream_port=stream_port,
+    ) as client:
+        results = await client.run(
+            database=database,
+            collection=collection,
+            find_kwargs=find_kwargs or None,
+            n_threads_server=n_threads_server,
+            n_threads_client=n_threads_client,
+        )
     return results
 
 
