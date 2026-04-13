@@ -1,6 +1,6 @@
 import typing
+import asyncio
 import re
-from functools import partial
 
 import pymongo.asynchronous.mongo_client
 # import gridfs
@@ -166,17 +166,43 @@ def get_link_resolver(
     keep_pictures: bool = False,
     extract_code_hash: str = "",
     extract_kwargs_hash: str = "",
-):
+) -> type:
     if tweezer_pic_exclude is None:
         tweezer_pic_exclude = {"bottom": [], "top": []}
     if tweezer_pic_include is None:
         tweezer_pic_include = {"bottom": [], "top": []}
-    return partial(
-        LinkResolver,
-        tweezer_pic_camera=tweezer_pic_camera,
-        tweezer_pic_exclude=tweezer_pic_exclude,
-        tweezer_pic_include=tweezer_pic_include,
-        keep_pictures=keep_pictures,
-        extract_code_hash=extract_code_hash,
-        extract_kwargs_hash=extract_kwargs_hash,
-    )
+
+    class ConfiguredLinkResolver(LinkResolver):
+        def __init__(self, mongo, database, collection):
+            super().__init__(
+                mongo, database, collection,
+                tweezer_pic_camera=tweezer_pic_camera,
+                tweezer_pic_exclude=tweezer_pic_exclude,
+                tweezer_pic_include=tweezer_pic_include,
+                keep_pictures=keep_pictures,
+                extract_code_hash=extract_code_hash,
+                extract_kwargs_hash=extract_kwargs_hash,
+            )
+
+    return ConfiguredLinkResolver
+
+
+def normalize_link_resolver(
+    link_resolver: typing.Literal["dummy"] | typing.Callable | type,
+) -> type:
+    if link_resolver == "dummy":
+        return _DummyLinkResolver
+    if isinstance(link_resolver, type):
+        return link_resolver
+    if callable(link_resolver):
+        fn = link_resolver
+
+        class _Adapted(_DummyLinkResolver):
+            async def __call__(self, doc):
+                result = fn(doc)
+                if asyncio.iscoroutine(result):
+                    return await result
+                return result
+
+        return _Adapted
+    raise TypeError(f"link_resolver must be 'dummy', a callable, or a type, got {type(link_resolver)}")

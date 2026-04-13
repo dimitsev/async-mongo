@@ -7,7 +7,7 @@ import signal
 import pymongo.asynchronous.mongo_client
 
 from .extract_fns import EXTRACT_FN_FACTORIES
-from .link_resolvers import get_link_resolver, _DummyLinkResolver
+from .link_resolvers import get_link_resolver, normalize_link_resolver
 from .process_fns import get_process_fn
 from .cache import compute_extract_hashes, make_cache_sink
 from .local.standalone import find_and_process
@@ -22,7 +22,7 @@ async def load_local(
     extract_fn_factory: str = "dummy",
     extract_fn_kwargs: dict = None,
     ### user overrides ###
-    link_resolver = None, # if provided, overrides the internally built link resolver
+    link_resolver: typing.Literal["dummy"] | typing.Callable | type = None, # if provided, overrides the internally built link resolver
     process_fn: typing.Callable = None, # if provided, overrides the internally built process_fn
     ### get_process_fn arguments (ignored if `process_fn` is provided) ###
     toss_keys: list[str] = [],
@@ -79,18 +79,19 @@ async def load_local(
             cache_sink=cache_sink,
         )
 
-    if link_resolver is None:
-        if extract_fn_factory != "dummy":
-            link_resolver = get_link_resolver(
-                tweezer_pic_camera=tweezer_pic_camera,
-                tweezer_pic_exclude=tweezer_pic_exclude,
-                tweezer_pic_include=tweezer_pic_include,
-                keep_pictures=extract_fn_kwargs.get("keep_pictures", False),
-                extract_code_hash=extract_code_hash,
-                extract_kwargs_hash=extract_kwargs_hash,
-            )
-        else:
-            link_resolver = _DummyLinkResolver
+    if link_resolver is not None:
+        link_resolver = normalize_link_resolver(link_resolver)
+    elif extract_fn_factory != "dummy":
+        link_resolver = get_link_resolver(
+            tweezer_pic_camera=tweezer_pic_camera,
+            tweezer_pic_exclude=tweezer_pic_exclude,
+            tweezer_pic_include=tweezer_pic_include,
+            keep_pictures=extract_fn_kwargs.get("keep_pictures", False),
+            extract_code_hash=extract_code_hash,
+            extract_kwargs_hash=extract_kwargs_hash,
+        )
+    else:
+        link_resolver = "dummy"
 
     return await find_and_process(
         mongo=mongo,
@@ -113,9 +114,12 @@ async def load_local(
 async def load_remote(
     database: str,
     collection: str,
+    extract_fn_factory: str = "dummy",
+    extract_fn_kwargs: dict = None,
     server_ip: str = "10.0.0.10",
     rpc_port: int = 5000,
     stream_port: int = 5001,
+    n_semaphore_resolver: int = 128,
     n_threads_server: int = None,
     n_threads_client: int = 1,
     **find_kwargs,
@@ -136,6 +140,9 @@ async def load_remote(
             database=database,
             collection=collection,
             find_kwargs=find_kwargs or None,
+            extract_fn_factory=extract_fn_factory,
+            extract_fn_kwargs=extract_fn_kwargs,
+            resolver_concurrency=n_semaphore_resolver,
             n_threads_server=n_threads_server,
             n_threads_client=n_threads_client,
         )
@@ -143,12 +150,12 @@ async def load_remote(
 
 
 def serve(
-    mongo_ip: str = "127.0.0.1",
-    mongo_port: int = 27017,
-    rpc_bind: str = "0.0.0.0",
-    rpc_port: int = 5000,
-    stream_bind: str = "0.0.0.0",
-    stream_port: int = 5001,
+    mongo_ip: str,
+    mongo_port: int,
+    rpc_bind: str,
+    rpc_port: int,
+    stream_bind: str,
+    stream_port: int,
 ):
     r"""Start the NAS processing server. Blocks until SIGINT/SIGTERM.
 

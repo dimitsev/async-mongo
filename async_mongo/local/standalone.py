@@ -1,3 +1,4 @@
+import typing
 import asyncio
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -7,14 +8,15 @@ import pymongo.asynchronous.mongo_client
 from tqdm.auto import tqdm
 
 from ..cache import cache_writer
+from ..link_resolvers import normalize_link_resolver
 
 
 async def find_and_process(
     mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient,
     database: str,
     collection: str,
-    link_resolver, # configured factory: callable(mongo, db, coll) -> async context manager
-    process_fn, # callable(doc) -> doc
+    link_resolver: typing.Literal["dummy"] | typing.Callable | type = "dummy",
+    process_fn = lambda doc: doc, # callable(doc) -> doc
     use_cache: bool = False,
     cache_coll = None,
     cache_queue: asyncio.Queue = None,
@@ -33,6 +35,8 @@ async def find_and_process(
     async with pymongo.asynchronous.mongo_client.AsyncMongoClient(ip, port) as mongo:
         results = await find_and_process(mongo=mongo, ...)
     """
+
+    link_resolver = normalize_link_resolver(link_resolver)
 
     if n_threads_consumer is None:
         n_threads_consumer = psutil.cpu_count(logical=False)-1

@@ -27,18 +27,26 @@ class MongoStreamerClient:
         await self.rpc_client.close_rpc()
 
     async def run(self, database, collection, find_kwargs=None,
+                  extract_fn_factory="dummy", extract_fn_kwargs=None,
+                  resolver_concurrency=18,
                   n_threads_server=None, n_threads_client=1,
                   loading_queue_size=0, processing_queue_size=1000,
-                  stream_queue_size=500, resolver_concurrency=18):
+                  stream_queue_size=500):
         # connect stream before starting so no docs are missed
         stream_reader, stream_writer = await asyncio.open_connection(
             self.server_ip, self.stream_port,
         )
 
         config = await self.rpc_client.start(
-            database, collection, find_kwargs or {}, n_threads_server,
-            loading_queue_size, processing_queue_size,
-            stream_queue_size, resolver_concurrency,
+            database, collection,
+            find_kwargs=find_kwargs or {},
+            n_threads=n_threads_server,
+            loading_queue_size=loading_queue_size,
+            processing_queue_size=processing_queue_size,
+            stream_queue_size=stream_queue_size,
+            resolver_concurrency=resolver_concurrency,
+            extract_fn_factory=extract_fn_factory,
+            extract_fn_kwargs=extract_fn_kwargs or {},
         )
         bar_descriptions = config["bar_descriptions"]
         frame_header = struct.Struct(config["frame_header_format"])
