@@ -1,0 +1,160 @@
+import typing
+import asyncio
+import argparse
+import atexit
+import signal
+
+import pymongo.asynchronous.mongo_client
+
+from .local.standalone import find_and_process
+from .remote.client import MongoStreamerClient
+
+
+async def load(
+    mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient,
+    database: str,
+    collection: str,
+    cache_collection: str = "cache",
+    link_resolver = None, # e.g. `LinkResolver`; pass the class itself, `find_and_process` instantiates it
+    process_fn: typing.Callable = None, # if provided, overrides the internally built `get_process_fn(...)`
+    extract_fn_factory: typing.Callable = None, # e.g. `get_extract_tweezers`
+    extract_fn_kwargs: dict = None,
+    ### get_process_fn arguments (ignored if `process_fn` is provided) ###
+    toss_keys: list[str] = [],
+    keep_keys: list[str] = [],
+    record_processing_time: bool = False,
+    ### backend selection ###
+    process_on_nas: bool = False, # True → remote (NAS server); False → local standalone
+    ### remote-only arguments (ignored when `process_on_nas=False`) ###
+    server_ip: str = "10.0.0.10",
+    rpc_port: int = 5000,
+    stream_port: int = 5001,
+    n_threads_server: int = None,
+    n_threads_client: int = 1,
+    ### local-only arguments (ignored when `process_on_nas=True`) ###
+    n_semaphore_resolver: int = 128,
+    n_threads_consumer: int = None,
+    show_producer_progress: bool = True,
+    show_resolver_progress: bool = True,
+    show_consumer_progress: bool = True,
+    **find_kwargs,
+) -> list[dict]:
+    r"""Load and process documents from MongoDB.
+
+    Chooses between the local standalone pipeline and the remote NAS-based
+    pipeline depending on `process_on_nas`.
+
+    Usage example (local)::
+
+        async with pymongo.asynchronous.mongo_client.AsyncMongoClient(ip, port) as mongo:
+            results = await load(mongo=mongo, database="mydb", collection="mycoll")
+
+    Usage example (remote)::
+
+        async with pymongo.asynchronous.mongo_client.AsyncMongoClient(ip, port) as mongo:
+            results = await load(
+                mongo=mongo, database="mydb", collection="mycoll",
+                process_on_nas=True, server_ip="10.0.0.10",
+            )
+    """
+
+    if process_on_nas:
+        async with MongoStreamerClient(
+            server_ip=server_ip,
+            rpc_port=rpc_port,
+            stream_port=stream_port,
+        ) as client:
+            results = await client.run(
+                database=database,
+                collection=collection,
+                find_kwargs=find_kwargs or None,
+                n_threads_server=n_threads_server,
+                n_threads_client=n_threads_client,
+            )
+    else:
+        results = await find_and_process(
+            mongo=mongo,
+            database=database,
+            collection=collection,
+            cache_collection=cache_collection,
+            link_resolver=link_resolver,
+            process_fn=process_fn,
+            extract_fn_factory=extract_fn_factory,
+            extract_fn_kwargs=extract_fn_kwargs,
+            toss_keys=toss_keys,
+            keep_keys=keep_keys,
+            record_processing_time=record_processing_time,
+            n_semaphore_resolver=n_semaphore_resolver,
+            n_threads_consumer=n_threads_consumer,
+            show_producer_progress=show_producer_progress,
+            show_resolver_progress=show_resolver_progress,
+            show_consumer_progress=show_consumer_progress,
+            **find_kwargs,
+        )
+
+    return results
+
+
+def serve(
+    mongo_ip: str = "127.0.0.1",
+    mongo_port: int = 27017,
+    rpc_bind: str = "0.0.0.0",
+    rpc_port: int = 5000,
+    stream_bind: str = "0.0.0.0",
+    stream_port: int = 5001,
+):
+    r"""Start the NAS processing server. Blocks until SIGINT/SIGTERM.
+
+    Run from the command line::
+
+        python -m async_mongo.main --mongo-ip 127.0.0.1 --rpc-port 5000
+    """
+    from sipyco.asyncio_tools import atexit_register_coroutine
+    from sipyco.pc_rpc import Server as RPCServer
+    from .remote.server import ProcessingService
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    atexit.register(loop.close)
+
+    service = ProcessingService(loop, mongo_ip=mongo_ip, mongo_port=mongo_port)
+
+    rpc_server = RPCServer({"processing": service}, allow_parallel=True)
+    loop.run_until_complete(rpc_server.start(rpc_bind, rpc_port))
+    atexit_register_coroutine(rpc_server.stop, loop=loop)
+
+    stream_server = loop.run_until_complete(
+        asyncio.start_server(service._handle_stream, stream_bind, stream_port)
+    )
+
+    shutdown = asyncio.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, shutdown.set)
+    try:
+        loop.run_until_complete(shutdown.wait())
+    finally:
+        stream_server.close()
+        loop.run_until_complete(stream_server.wait_closed())
+
+
+def _cli():
+    parser = argparse.ArgumentParser(description="async_mongo NAS processing server")
+    parser.add_argument("--mongo-ip", default="127.0.0.1", help="MongoDB host (default: 127.0.0.1)")
+    parser.add_argument("--mongo-port", type=int, default=27017, help="MongoDB port (default: 27017)")
+    parser.add_argument("--rpc-bind", default="0.0.0.0", help="RPC bind address (default: 0.0.0.0)")
+    parser.add_argument("--rpc-port", type=int, default=5000, help="RPC port (default: 5000)")
+    parser.add_argument("--stream-bind", default="0.0.0.0", help="Stream bind address (default: 0.0.0.0)")
+    parser.add_argument("--stream-port", type=int, default=5001, help="Stream port (default: 5001)")
+    args = parser.parse_args()
+    serve(
+        mongo_ip=args.mongo_ip,
+        mongo_port=args.mongo_port,
+        rpc_bind=args.rpc_bind,
+        rpc_port=args.rpc_port,
+        stream_bind=args.stream_bind,
+        stream_port=args.stream_port,
+    )
+
+
+if __name__ == "__main__":
+    _cli()

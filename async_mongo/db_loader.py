@@ -17,7 +17,7 @@ import pyarrow
 from influxdb_client import InfluxDBClient
 from tqdm.auto import tqdm
 
-from .architectures.standalone import find_and_process
+from .local.standalone import find_and_process
 from .link_resolvers import get_link_resolver
 from .process_fns import flatten_dict, get_process_fn
 
