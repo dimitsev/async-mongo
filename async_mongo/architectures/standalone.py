@@ -8,6 +8,7 @@ import pymongo.asynchronous.mongo_client
 from tqdm.auto import tqdm
 
 from ..cache import compute_extract_hashes, make_cache_sink, cache_writer
+from ..process_fns import get_process_fn
 
 
 class _dummy_LinkResolver:
@@ -45,10 +46,14 @@ async def find_and_process(
     collection: str,
     cache_collection: str,
     link_resolver: str|type = "dummy",
-    process_fn: str|typing.Callable = "dummy",
-    process_fn_factory: typing.Callable = None, # (extract_fn, cache_sink) -> process_fn; used together with extract_fn_factory
+    process_fn: typing.Callable = None, # if provided, overrides the internally built `get_process_fn(...)` result
     extract_fn_factory: typing.Callable = None, # e.g. `get_extract_tweezers`; the `def get_extract_...(...)` function itself
     extract_fn_kwargs: dict = None, # kwargs passed to `extract_fn_factory`; also used to compute `kwargs_hash`
+    ### get_process_fn arguments (ignored if `process_fn` is provided) ###
+    toss_keys: list[str] = [], # these keys are deleted from every doc; accepts regex
+    keep_keys: list[str] = [], # **only** these keys are kept; accepts regex; **overrides** `toss_keys`!
+    record_processing_time: bool = False,
+    ### pipeline arguments ###
     n_semaphore_resolver: int = 128, # maximum number of concurrent network fetches by `link_resolver`
     n_threads_consumer: int = None, # number of child threads that will execute `process_fn(doc)`
     show_producer_progress: bool = True,
@@ -105,8 +110,14 @@ async def find_and_process(
         cache_queue = None
         cache_sink = None
 
-    if process_fn_factory is not None:
-        process_fn = process_fn_factory(extract_fn=extract_fn, cache_sink=cache_sink)
+    if process_fn is None:
+        process_fn = get_process_fn(
+            extract_fn=extract_fn,
+            toss_keys=toss_keys,
+            keep_keys=keep_keys,
+            record_processing_time=record_processing_time,
+            cache_sink=cache_sink,
+        )
 
     # `link_resolver` receives the cache-identifying kwargs only when we are
     # using an extract_fn at all; the dummy resolver does not accept them.
@@ -186,7 +197,6 @@ async def find_and_process(
                 await cache_queue.put(None)
 
     tasks = [producer(), resolver(), consumer()]
-    consumer_idx = 2
     if use_cache:
         tasks.append(cache_writer(cache_queue, cache_coll))
-    return (await asyncio.gather(*tasks))[consumer_idx]
+    return (await asyncio.gather(*tasks))[2]

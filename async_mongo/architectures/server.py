@@ -11,17 +11,14 @@ import pymongo.asynchronous.mongo_client
 from sipyco.asyncio_tools import atexit_register_coroutine
 from sipyco.pc_rpc import Server as RPCServer
 
-from find_and_process import _default_LinkResolver, _default_process_fn
+from find_and_process import _default_LinkResolver
 try:
-    # Optional: user-defined factories that allow the server to orchestrate
-    # per-picture caching of extract_fn output. The server receives `extract_fn_kwargs`
-    # as RPC config and calls the factories locally (callables cannot cross RPC).
-    from find_and_process import _default_extract_fn_factory, _default_process_fn_factory
+    from find_and_process import _default_extract_fn_factory
 except ImportError:
     _default_extract_fn_factory = None
-    _default_process_fn_factory = None
 
 from ..cache import compute_extract_hashes, make_cache_sink, cache_writer
+from ..process_fns import get_process_fn
 
 FRAME_HEADER = struct.Struct("!I")
 
@@ -46,7 +43,11 @@ class ProcessingService:
               stream_queue_size: int = 500,
               resolver_concurrency: int = 18,
               cache_collection: str = "cache",
-              extract_fn_kwargs: dict = None) -> dict:
+              extract_fn_kwargs: dict = None,
+              toss_keys: list = None,
+              keep_keys: list = None,
+              record_processing_time: bool = False,
+              process_fn=None) -> dict:
         find_kwargs = find_kwargs or {}
         extract_fn_kwargs = extract_fn_kwargs or {}
         with self._lock:
@@ -60,6 +61,10 @@ class ProcessingService:
         self._resolver_concurrency = resolver_concurrency
         self._cache_collection = cache_collection
         self._extract_fn_kwargs = extract_fn_kwargs
+        self._toss_keys = toss_keys or []
+        self._keep_keys = keep_keys or []
+        self._record_processing_time = record_processing_time
+        self._process_fn = process_fn
         self._loop.create_task(self._run(database, collection, find_kwargs, n_threads))
         return {
             "bar_descriptions": {
@@ -95,10 +100,12 @@ class ProcessingService:
                 await self._find_and_process(
                     mongo, database, collection,
                     link_resolver=_default_LinkResolver,
-                    process_fn=_default_process_fn,
-                    process_fn_factory=_default_process_fn_factory,
+                    process_fn=self._process_fn,
                     extract_fn_factory=_default_extract_fn_factory,
                     extract_fn_kwargs=self._extract_fn_kwargs,
+                    toss_keys=self._toss_keys,
+                    keep_keys=self._keep_keys,
+                    record_processing_time=self._record_processing_time,
                     cache_collection=self._cache_collection,
                     n_threads=n_threads,
                     **find_kwargs,
@@ -113,7 +120,8 @@ class ProcessingService:
 
     async def _find_and_process(self, mongo, database, collection,
                                  link_resolver, process_fn,
-                                 process_fn_factory, extract_fn_factory, extract_fn_kwargs,
+                                 extract_fn_factory, extract_fn_kwargs,
+                                 toss_keys, keep_keys, record_processing_time,
                                  cache_collection, n_threads, **find_kwargs):
         coll = mongo[database][collection]
         count_allowed = ["skip", "limit", "collation", "hint"]
@@ -154,8 +162,14 @@ class ProcessingService:
             cache_queue = None
             cache_sink = None
 
-        if process_fn_factory is not None:
-            process_fn = process_fn_factory(extract_fn=extract_fn, cache_sink=cache_sink)
+        if process_fn is None:
+            process_fn = get_process_fn(
+                extract_fn=extract_fn,
+                toss_keys=toss_keys,
+                keep_keys=keep_keys,
+                record_processing_time=record_processing_time,
+                cache_sink=cache_sink,
+            )
 
         if extract_fn_factory is not None:
             link_resolver_kwargs = {

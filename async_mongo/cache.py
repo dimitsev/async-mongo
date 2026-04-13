@@ -40,7 +40,11 @@ def compute_extract_hashes(
     function itself (i.e. the `def get_extract_...` body, including all
     branches) so any edit to the extraction logic busts the cache. `kwargs_hash`
     is derived from a canonicalized repr of the kwargs passed to the factory."""
-    source = inspect.getsource(extract_fn_factory).encode()
+    # Hash the entire source file so that edits to module-level helpers
+    # (e.g. roi_cutouts, roi_sums) also bust the cache.
+    source_file = inspect.getfile(extract_fn_factory)
+    with open(source_file, "rb") as f:
+        source = f.read()
     code_hash = hashlib.sha256(source).hexdigest()[:16]
     blob = _canonicalize_for_hash(extract_fn_kwargs)
     kwargs_hash = hashlib.sha256(blob).hexdigest()[:16]

@@ -6,6 +6,53 @@ import numba
 import skimage
 
 
+def get_extract_roi(
+    x0: int = 0,
+    y0: int = 0,
+    w: int = -1,
+    h: int = -1,
+    imaging_type: str = "absorption",
+    keep_pictures: bool = False,
+) -> typing.Callable:
+    r"""Returns a per-picture extractor `(doc, pic_key) -> extracted_snapshot`.
+    The returned callable carries a `.matches(key)` helper for `process_fn` to
+    iterate over pic keys without knowing the regex."""
+
+    if imaging_type == "absorption":
+        def fn(img1, img2):
+            return -np.log(img1/img2)
+    elif imaging_type == "fluorescence":
+        def fn(img1, img2):
+            return img1-img2
+    else:
+        raise ValueError(f"unknown imaging_type: {imaging_type}")
+    
+    mot_pic_pattern = re.compile(r"^pictures\.mot_pic$")
+
+    def matches(key: str) -> bool:
+        return bool(mot_pic_pattern.match(key))
+
+    def extract_fn(doc: dict, pic_key: str) -> dict:
+        mot = doc[pic_key].astype(np.float64)
+        bkg = doc["pictures.background_pic"].astype(np.float64)
+
+        analyzed = fn(mot, bkg)
+        roi_image = analyzed[y0:y0+h, x0:x0+w]
+        counts = float(np.sum(roi_image))
+
+        doc["pictures.roi_image"] = roi_image
+        doc["roi_counts"] = counts
+
+        if not keep_pictures:
+            del doc[pic_key]
+            doc.pop("pictures.background_pic", None)
+
+        return {"pictures.roi_image": roi_image, "roi_counts": counts}
+
+    extract_fn.matches = matches
+    return extract_fn
+
+
 @numba.jit("float64[:,:,:](float64[:,:], int64[:,:])", nopython=True, nogil=True, cache=True)
 def roi_cutouts(
     image: np.ndarray,
@@ -40,55 +87,6 @@ def roi_sums(
                 s += image[y, x] - background_value
         out[i] = s
     return out
-
-
-_TWEEZER_PIC_PATTERN = re.compile(r"^pictures\.tweezer_pic(?P<suffix>_\d+_(?P<camera>\w+))$")
-_MOT_PIC_PATTERN = re.compile(r"^pictures\.mot_pic$")
-
-
-def get_extract_roi(
-    x0: int = 0,
-    y0: int = 0,
-    w: int = -1,
-    h: int = -1,
-    imaging_type: str = "absorption",
-    keep_pictures: bool = False,
-) -> typing.Callable:
-    r"""Returns a per-picture extractor `(doc, pic_key) -> extracted_snapshot`.
-    The returned callable carries a `.matches(key)` helper for `process_fn` to
-    iterate over pic keys without knowing the regex."""
-
-    if imaging_type == "absorption":
-        def fn(img1, img2):
-            return -np.log(img1/img2)
-    elif imaging_type == "fluorescence":
-        def fn(img1, img2):
-            return img1-img2
-    else:
-        raise ValueError(f"unknown imaging_type: {imaging_type}")
-
-    def matches(key: str) -> bool:
-        return bool(_MOT_PIC_PATTERN.match(key))
-
-    def extract_fn(doc: dict, pic_key: str) -> dict:
-        mot = doc[pic_key].astype(np.float64)
-        bkg = doc["pictures.background_pic"].astype(np.float64)
-
-        analyzed = fn(mot, bkg)
-        roi_image = analyzed[y0:y0+h, x0:x0+w]
-        counts = float(np.sum(roi_image))
-
-        doc["pictures.roi_image"] = roi_image
-        doc["roi_counts"] = counts
-
-        if not keep_pictures:
-            del doc[pic_key]
-            doc.pop("pictures.background_pic", None)
-
-        return {"pictures.roi_image": roi_image, "roi_counts": counts}
-
-    extract_fn.matches = matches
-    return extract_fn
 
 
 def get_extract_tweezers(
@@ -143,13 +141,15 @@ def get_extract_tweezers(
                 return doc
 
         add_key_funcs[cam] = _add_keys
+    
+    tweezer_pic_pattern = re.compile(r"^pictures\.tweezer_pic(?P<suffix>_\d+_(?P<camera>\w+))$")
 
     def matches(key: str) -> bool:
-        m = _TWEEZER_PIC_PATTERN.match(key)
+        m = tweezer_pic_pattern.match(key)
         return bool(m) and m.group("camera") in add_key_funcs
 
     def extract_fn(doc: dict, pic_key: str) -> dict:
-        m = _TWEEZER_PIC_PATTERN.match(pic_key)
+        m = tweezer_pic_pattern.match(pic_key)
         suffix, cam = m.group("suffix", "camera")
 
         image = doc[pic_key].astype(np.float64)
