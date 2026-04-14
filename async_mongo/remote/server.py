@@ -156,8 +156,8 @@ class ProcessingService:
             )
             link_resolver_kwargs = {}
         else:
-            from ..link_resolvers import _DummyLinkResolver
-            link_resolver = _DummyLinkResolver
+            from ..link_resolvers import LinkResolverDummy
+            link_resolver = LinkResolverDummy
             link_resolver_kwargs = {}
 
         async def producer():

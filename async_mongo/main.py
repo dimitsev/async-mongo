@@ -81,7 +81,7 @@ async def load_local(
 
     if link_resolver is not None:
         link_resolver = normalize_link_resolver(link_resolver)
-    elif extract_fn_factory != "dummy":
+    else:
         link_resolver = get_link_resolver(
             tweezer_pic_camera=tweezer_pic_camera,
             tweezer_pic_exclude=tweezer_pic_exclude,
@@ -90,8 +90,6 @@ async def load_local(
             extract_code_hash=extract_code_hash,
             extract_kwargs_hash=extract_kwargs_hash,
         )
-    else:
-        link_resolver = "dummy"
 
     return await find_and_process(
         mongo=mongo,

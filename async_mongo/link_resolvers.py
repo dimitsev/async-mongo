@@ -1,25 +1,54 @@
 import typing
 import asyncio
 import re
+import contextlib
 
 import pymongo.asynchronous.mongo_client
 # import gridfs
 # import bson
 
 
-class _DummyLinkResolver:
+class LinkResolverDummy:
 
-    def __init__(self, mongo, database, collection):
+    def __init__(self, *args, **kwargs):
         pass # instantiate mongo objects here; no need to clean them up
 
     async def __aenter__(self):
         return self # open other connections here
-
+    
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         pass # close active connections here; mongo is closed externally
 
     async def __call__(self, doc: dict) -> dict:
         return doc # resolve links inside `doc`, such as ObjectIds
+
+
+def normalize_link_resolver(
+    link_resolver: typing.Literal["dummy"] | typing.Callable | type,
+) -> type:
+    
+    if link_resolver == "dummy":
+        return LinkResolverDummy
+    
+    if isinstance(link_resolver, type):
+        return link_resolver
+    
+    if callable(link_resolver):
+
+        @contextlib.asynccontextmanager
+        async def factory(*args, **kwargs):
+
+            async def resolve(doc: dict) -> dict:
+                result = link_resolver(doc)
+                if asyncio.iscoroutine(result):
+                    return await result
+                return result
+            
+            yield resolve
+        
+        return factory
+    
+    raise TypeError(f"link_resolver must be 'dummy', a callable, or a type, got {type(link_resolver)}")
 
 
 def get_link_resolver(
@@ -155,24 +184,3 @@ def get_link_resolver(
             cache_misses = [k for k in tweezer_pic_keys if k not in cache_hits]
             
             return doc, cache_misses
-
-
-def normalize_link_resolver(
-    link_resolver: typing.Literal["dummy"] | typing.Callable | type,
-) -> type:
-    if link_resolver == "dummy":
-        return _DummyLinkResolver
-    if isinstance(link_resolver, type):
-        return link_resolver
-    if callable(link_resolver):
-        fn = link_resolver
-
-        class _Adapted(_DummyLinkResolver):
-            async def __call__(self, doc):
-                result = fn(doc)
-                if asyncio.iscoroutine(result):
-                    return await result
-                return result
-
-        return _Adapted
-    raise TypeError(f"link_resolver must be 'dummy', a callable, or a type, got {type(link_resolver)}")
