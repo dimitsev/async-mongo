@@ -57,14 +57,7 @@ async def load_local(
         extract_code_hash, extract_kwargs_hash = compute_extract_hashes(factory, extract_fn_kwargs)
         cache_coll = mongo[database][cache_collection]
         cache_queue = asyncio.Queue()
-        loop = asyncio.get_running_loop()
-        cache_sink = make_cache_sink(loop, cache_queue, extract_code_hash, extract_kwargs_hash)
-    else:
-        extract_code_hash = ""
-        extract_kwargs_hash = ""
-        cache_coll = None
-        cache_queue = None
-        cache_sink = None
+        cache_sink = make_cache_sink(asyncio.get_running_loop(), cache_queue, extract_code_hash, extract_kwargs_hash)
 
     if process_fn is None:
         process_fn = get_process_fn(
@@ -72,7 +65,7 @@ async def load_local(
             toss_keys=toss_keys,
             keep_keys=keep_keys,
             record_processing_time=record_processing_time,
-            cache_sink=cache_sink,
+            cache_sink=cache_sink if use_cache else None,
         )
 
     if link_resolver is not None:
@@ -83,8 +76,8 @@ async def load_local(
             tweezer_pic_exclude=tweezer_pic_exclude,
             tweezer_pic_include=tweezer_pic_include,
             keep_pictures=extract_fn_kwargs.get("keep_pictures", False),
-            extract_code_hash=extract_code_hash,
-            extract_kwargs_hash=extract_kwargs_hash,
+            extract_code_hash=extract_code_hash if use_cache else "",
+            extract_kwargs_hash=extract_kwargs_hash if use_cache else "",
         )
 
     if n_threads_consumer is None:
