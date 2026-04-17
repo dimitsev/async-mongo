@@ -79,7 +79,7 @@ def get_cache_sink(
     return cache_sink
 
 
-async def cache_writer(
+async def get_cache_writer(
     loop: asyncio.AbstractEventLoop,
     cache_queue: asyncio.Queue,
     cache_coll: pymongo.asynchronous.collection.AsyncCollection,
@@ -87,42 +87,48 @@ async def cache_writer(
     batch_timeout: float = 0.5, # seconds
     on_batch_written: typing.Callable[[int], None] = None, # called with number of entries written
     on_finished: typing.Callable[[], None] = None,
-) -> None:
+) -> typing.Callable:
 
     r"""Drains `cache_queue` and writes batches to `cache_coll` via
     `insert_many`. Flushes when `batch_size` entries have accumulated or
     `batch_timeout` seconds have elapsed since the first entry in the current
     batch. Exits when `cache_queue` yields `None`."""
 
-    async def _flush(batch: list[dict]):
-        await cache_coll.insert_many(batch)
-        if on_batch_written is not None:
+    if on_batch_written is None:
+        async def _flush(batch: list[dict]):
+            await cache_coll.insert_many(batch)
+    else:
+        async def _flush(batch: list[dict]):
+            await cache_coll.insert_many(batch)
             on_batch_written(len(batch))
-
-    batch = []
-    try:
-        while True:
-            if len(batch) == 0: # start new batch with new `deadline`
-                entry = await cache_queue.get()
-                if entry is None: # exit condition
-                    break
-                batch.append(entry)
-                deadline = loop.time() + batch_timeout
-            else: # `batch` contains items, will be written when `deadline` or `batch_size` is reached
-                remaining = max(0.0, deadline - loop.time())
-                try:
-                    entry = await asyncio.wait_for(cache_queue.get(), timeout=remaining)
-                except asyncio.TimeoutError: # write `batch`
-                    await _flush(batch)
-                    batch = []
-                else: # `deadline` not reached yet
+    
+    async def cache_writer():
+        batch = []
+        try:
+            while True:
+                if len(batch) == 0: # start new batch with new `deadline`
+                    entry = await cache_queue.get()
                     if entry is None: # exit condition
-                        await _flush(batch)
                         break
                     batch.append(entry)
-                    if len(batch) >= batch_size: # write `batch`
+                    deadline = loop.time() + batch_timeout
+                else: # `batch` contains items, will be written when `deadline` or `batch_size` is reached
+                    remaining = max(0.0, deadline - loop.time())
+                    try:
+                        entry = await asyncio.wait_for(cache_queue.get(), timeout=remaining)
+                    except asyncio.TimeoutError: # write `batch`
                         await _flush(batch)
                         batch = []
-    finally:
-        if on_finished is not None:
-            on_finished()
+                    else: # `deadline` not reached yet
+                        if entry is None: # exit condition
+                            await _flush(batch)
+                            break
+                        batch.append(entry)
+                        if len(batch) >= batch_size: # write `batch`
+                            await _flush(batch)
+                            batch = []
+        finally:
+            if on_finished is not None:
+                on_finished()
+    
+    return cache_writer

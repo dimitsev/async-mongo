@@ -7,7 +7,7 @@ import psutil
 import pymongo.asynchronous.mongo_client
 from tqdm.auto import tqdm
 
-from ..cache import compute_extract_hashes, cache_writer
+from ..cache import compute_extract_hashes, get_cache_writer
 from ..extract_fns import EXTRACT_FN_FACTORIES
 from ..link_resolvers import get_link_resolver, normalize_link_resolver
 from ..process_fns import get_process_fn
@@ -112,7 +112,12 @@ async def load_local(
         sem = asyncio.Semaphore(n_semaphore_resolver)
 
         with tqdm(total=n_docs, desc="pictures (network-limited)", position=1, leave=True, disable=not show_resolver_progress) as bar:
-            async with link_resolver(mongo, database, doc_collection) as resolve:
+            async with link_resolver(
+                mongo = mongo,
+                database = database,
+                doc_collection = doc_collection,
+                cache_collection = cache_collection,
+            ) as resolve:
 
                 async def resolve_and_enqueue(doc):
                     async with sem:
@@ -163,12 +168,13 @@ async def load_local(
 
     if use_cache:
         cache_bar = tqdm(desc="cache writing (network-limited)", position=3, leave=True, unit=" pics")
-        tasks.append(cache_writer(
+        cache_writer = get_cache_writer(
             loop = loop,
             cache_queue = cache_queue,
             cache_coll = cache_coll,
             on_batch_written = lambda n: cache_bar.update(n),
             on_finished = cache_bar.close,
-        ))
+        )
+        tasks.append(cache_writer())
     
     return (await asyncio.gather(*tasks))[2]
