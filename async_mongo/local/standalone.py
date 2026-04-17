@@ -162,10 +162,13 @@ async def load_local(
     tasks = [producer(), resolver(), consumer()]
 
     if use_cache:
+        cache_bar = tqdm(desc="cache writing (network-limited)", position=3, leave=True, unit=" pics")
         tasks.append(cache_writer(
             loop = loop,
             cache_queue = cache_queue,
             cache_coll = cache_coll,
+            on_batch_written = lambda n: cache_bar.update(n),
+            on_finished = cache_bar.close,
         ))
     
     return (await asyncio.gather(*tasks))[2]
