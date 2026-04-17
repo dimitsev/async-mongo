@@ -237,7 +237,7 @@ def serve(
 
     Run from the command line::
 
-        python -m async_mongo.main --mongo-ip 127.0.0.1 --rpc-port 5000
+        async-mongo-serve --mongo-ip 127.0.0.1 --rpc-port 5000
     """
     from sipyco.asyncio_tools import atexit_register_coroutine
     from sipyco.pc_rpc import Server as RPCServer

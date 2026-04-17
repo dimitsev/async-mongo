@@ -1,5 +1,8 @@
-[tool.setuptools]
-packages = ["async_mongo"]
+[tool.setuptools.packages.find]
+where = ["."]
+
+[project.scripts]
+async-mongo-serve = "async_mongo.remote.server:_cli"
 
 [build-system]
 requires = ["setuptools", "setuptools-scm"]
