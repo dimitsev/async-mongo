@@ -79,10 +79,11 @@ def get_cache_sink(
     return cache_sink
 
 
-async def get_cache_writer(
+def get_cache_writer(
     loop: asyncio.AbstractEventLoop,
     cache_queue: asyncio.Queue,
     cache_coll: pymongo.asynchronous.collection.AsyncCollection,
+    n_semaphore: int = 128,
     batch_size: int = 100, # pictures
     batch_timeout: float = 0.5, # seconds
     on_batch_written: typing.Callable[[int], None] = None, # called with number of entries written
@@ -92,17 +93,23 @@ async def get_cache_writer(
     r"""Drains `cache_queue` and writes batches to `cache_coll` via
     `insert_many`. Flushes when `batch_size` entries have accumulated or
     `batch_timeout` seconds have elapsed since the first entry in the current
-    batch. Exits when `cache_queue` yields `None`."""
+    batch. Up to `n_semaphore` writes can be in-flight concurrently.
+    Exits when `cache_queue` yields `None`."""
+
+    sem = asyncio.Semaphore(n_semaphore)
 
     if on_batch_written is None:
         async def _flush(batch: list[dict]):
-            await cache_coll.insert_many(batch)
+            async with sem:
+                await cache_coll.insert_many(batch)
     else:
         async def _flush(batch: list[dict]):
-            await cache_coll.insert_many(batch)
+            async with sem:
+                await cache_coll.insert_many(batch)
             on_batch_written(len(batch))
-    
+
     async def cache_writer():
+        pending = set()
         batch = []
         try:
             while True:
@@ -117,18 +124,25 @@ async def get_cache_writer(
                     try:
                         entry = await asyncio.wait_for(cache_queue.get(), timeout=remaining)
                     except asyncio.TimeoutError: # write `batch`
-                        await _flush(batch)
+                        task = asyncio.create_task(_flush(batch))
+                        pending.add(task)
+                        task.add_done_callback(pending.discard)
                         batch = []
                     else: # `deadline` not reached yet
                         if entry is None: # exit condition
-                            await _flush(batch)
+                            task = asyncio.create_task(_flush(batch))
+                            pending.add(task)
+                            task.add_done_callback(pending.discard)
                             break
                         batch.append(entry)
                         if len(batch) >= batch_size: # write `batch`
-                            await _flush(batch)
+                            task = asyncio.create_task(_flush(batch))
+                            pending.add(task)
+                            task.add_done_callback(pending.discard)
                             batch = []
+            await asyncio.gather(*pending)
         finally:
             if on_finished is not None:
                 on_finished()
-    
+
     return cache_writer

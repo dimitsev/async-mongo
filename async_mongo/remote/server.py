@@ -13,7 +13,7 @@ import pymongo.asynchronous.mongo_client
 from ..extract_fns import EXTRACT_FN_FACTORIES
 from ..link_resolvers import get_link_resolver
 from ..process_fns import get_process_fn
-from ..cache import compute_extract_hashes, get_cache_sink, cache_writer
+from ..cache import compute_extract_hashes, get_cache_sink, get_cache_writer
 
 FRAME_HEADER = struct.Struct("!I")
 
@@ -221,7 +221,11 @@ class ProcessingService:
 
         tasks = [producer(), resolver(), consumer()]
         if use_cache:
-            tasks.append(cache_writer(cache_queue, cache_coll))
+            tasks.append(get_cache_writer(
+                loop=loop,
+                cache_queue=cache_queue,
+                cache_coll=cache_coll,
+            )())
         await asyncio.gather(*tasks)
 
 
