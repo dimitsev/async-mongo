@@ -26,9 +26,9 @@ class MongoStreamerClient:
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         await self.rpc_client.close_rpc()
 
-    async def run(self, database, collection, find_kwargs=None,
-                  extract_fn_factory="dummy", extract_fn_kwargs=None,
-                  resolver_concurrency=18,
+    async def run(self, database, doc_collection, find_kwargs=None,
+                  extract_fn_factory="tweezers", extract_fn_kwargs=None,
+                  resolver_concurrency=128,
                   n_threads_server=None, n_threads_client=1,
                   loading_queue_size=0, processing_queue_size=1000,
                   stream_queue_size=500):
@@ -38,7 +38,7 @@ class MongoStreamerClient:
         )
 
         config = await self.rpc_client.start(
-            database, collection,
+            database, doc_collection,
             find_kwargs=find_kwargs or {},
             n_threads=n_threads_server,
             loading_queue_size=loading_queue_size,
@@ -130,8 +130,8 @@ class MongoStreamerClient:
 
 async def load_remote(
     database: str,
-    collection: str,
-    extract_fn_factory: str = "dummy",
+    doc_collection: str,
+    extract_fn_factory: str = "tweezers",
     extract_fn_kwargs: dict = None,
     server_ip: str = "10.0.0.10",
     rpc_port: int = 5000,
@@ -145,7 +145,7 @@ async def load_remote(
 
     Usage::
 
-        results = await load_remote(database="mydb", collection="mycoll",
+        results = await load_remote(database="mydb", doc_collection="mycoll",
                                     server_ip="10.0.0.10")
     """
     async with MongoStreamerClient(
@@ -155,7 +155,7 @@ async def load_remote(
     ) as client:
         results = await client.run(
             database=database,
-            collection=collection,
+            doc_collection=doc_collection,
             find_kwargs=find_kwargs or None,
             extract_fn_factory=extract_fn_factory,
             extract_fn_kwargs=extract_fn_kwargs,

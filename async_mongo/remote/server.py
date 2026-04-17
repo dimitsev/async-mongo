@@ -13,7 +13,7 @@ import pymongo.asynchronous.mongo_client
 from ..extract_fns import EXTRACT_FN_FACTORIES
 from ..link_resolvers import get_link_resolver
 from ..process_fns import get_process_fn
-from ..cache import compute_extract_hashes, get_cache_sink, get_cache_writer
+from ..cache import compute_extract_hashes, get_cache_writer
 
 FRAME_HEADER = struct.Struct("!I")
 
@@ -31,14 +31,14 @@ class ProcessingService:
         self._stream_queue = asyncio.Queue()
         self._lock = threading.Lock()
 
-    def start(self, database: str, collection: str,
+    def start(self, database: str, doc_collection: str,
               find_kwargs: dict = None, n_threads: int = None,
               loading_queue_size: int = 0,
               processing_queue_size: int = 1000,
               stream_queue_size: int = 500,
-              resolver_concurrency: int = 18,
+              resolver_concurrency: int = 128,
               cache_collection: str = "cache",
-              extract_fn_factory: str = "dummy",
+              extract_fn_factory: str = "tweezers",
               extract_fn_kwargs: dict = None,
               toss_keys: list = None,
               keep_keys: list = None,
@@ -60,7 +60,7 @@ class ProcessingService:
         self._toss_keys = toss_keys or []
         self._keep_keys = keep_keys or []
         self._record_processing_time = record_processing_time
-        self._loop.create_task(self._run(database, collection, find_kwargs, n_threads))
+        self._loop.create_task(self._run(database, doc_collection, find_kwargs, n_threads))
         return {
             "bar_descriptions": {
                 "producer": "exp. shots (network)",
@@ -87,13 +87,13 @@ class ProcessingService:
             writer.close()
             await writer.wait_closed()
 
-    async def _run(self, database, collection, find_kwargs, n_threads):
+    async def _run(self, database, doc_collection, find_kwargs, n_threads):
         try:
             async with pymongo.asynchronous.mongo_client.AsyncMongoClient(
                 self._mongo_ip, self._mongo_port
             ) as mongo:
                 await self._find_and_process(
-                    mongo, database, collection,
+                    mongo, database, doc_collection,
                     find_kwargs=find_kwargs,
                     n_threads=n_threads,
                 )
@@ -105,11 +105,11 @@ class ProcessingService:
                 self._progress["done_processing"] = True
             await self._stream_queue.put(None)
 
-    async def _find_and_process(self, mongo, database, collection,
+    async def _find_and_process(self, mongo, database, doc_collection,
                                  find_kwargs, n_threads):
-        coll = mongo[database][collection]
+        doc_coll = mongo[database][doc_collection]
         count_kwargs = {k: v for k, v in find_kwargs.items() if k in ["skip", "limit", "collation", "hint"]}
-        n_docs = await coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
+        n_docs = await doc_coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
 
         with self._lock:
             self._progress["n_docs"] = n_docs
@@ -121,50 +121,50 @@ class ProcessingService:
         processing_queue = asyncio.Queue(maxsize=self._processing_queue_size)
         loop = self._loop
 
-        # ---- Central cache orchestration ----
         extract_fn_kwargs = self._extract_fn_kwargs or {}
-        factory = EXTRACT_FN_FACTORIES[self._extract_fn_factory]
-        extract_fn = factory(**extract_fn_kwargs)
-
         use_cache = (
             self._extract_fn_factory == "tweezers"
             and not extract_fn_kwargs.get("keep_pictures", False)
         )
 
+        link_resolver_kwargs = {
+            "use_cache": use_cache,
+        }
+
+        process_fn_kwargs = {
+            "extract_fn": EXTRACT_FN_FACTORIES[self._extract_fn_factory](**extract_fn_kwargs),
+            "toss_keys": self._toss_keys,
+            "keep_keys": self._keep_keys,
+            "record_processing_time": self._record_processing_time,
+            "use_cache": use_cache,
+        }
+
         if use_cache:
-            extract_code_hash, extract_kwargs_hash = compute_extract_hashes(factory, extract_fn_kwargs)
+            extract_code_hash, extract_kwargs_hash = compute_extract_hashes(
+                extract_fn_factory=EXTRACT_FN_FACTORIES[self._extract_fn_factory],
+                extract_fn_kwargs=extract_fn_kwargs,
+            )
             cache_coll = mongo[database][self._cache_collection]
             cache_queue = asyncio.Queue()
-            cache_sink = get_cache_sink(loop, cache_queue, extract_code_hash, extract_kwargs_hash)
-        else:
-            extract_code_hash = ""
-            extract_kwargs_hash = ""
-            cache_coll = None
-            cache_queue = None
-            cache_sink = None
 
-        process_fn = get_process_fn(
-            extract_fn=extract_fn,
-            toss_keys=self._toss_keys,
-            keep_keys=self._keep_keys,
-            record_processing_time=self._record_processing_time,
-            cache_sink=cache_sink,
-        )
+            link_resolver_kwargs["extract_code_hash"] = extract_code_hash
+            link_resolver_kwargs["extract_kwargs_hash"] = extract_kwargs_hash
+
+            process_fn_kwargs["loop"] = loop
+            process_fn_kwargs["cache_queue"] = cache_queue
+            process_fn_kwargs["extract_code_hash"] = extract_code_hash
+            process_fn_kwargs["extract_kwargs_hash"] = extract_kwargs_hash
 
         if self._extract_fn_factory != "dummy":
-            link_resolver = get_link_resolver(
-                keep_pictures=extract_fn_kwargs.get("keep_pictures", False),
-                extract_code_hash=extract_code_hash,
-                extract_kwargs_hash=extract_kwargs_hash,
-            )
-            link_resolver_kwargs = {}
+            link_resolver = get_link_resolver(**link_resolver_kwargs)
         else:
             from ..link_resolvers import LinkResolverDummy
             link_resolver = LinkResolverDummy
-            link_resolver_kwargs = {}
+
+        process_fn = get_process_fn(**process_fn_kwargs)
 
         async def producer():
-            async with coll.find(**find_kwargs) as cursor:
+            async with doc_coll.find(**find_kwargs) as cursor:
                 async for doc in cursor:
                     await loading_queue.put(doc)
                     with self._lock:
@@ -173,7 +173,12 @@ class ProcessingService:
 
         async def resolver():
             sem = asyncio.Semaphore(self._resolver_concurrency)
-            async with link_resolver(mongo, database, collection, **link_resolver_kwargs) as resolve:
+            async with link_resolver(
+                mongo=mongo,
+                database=database,
+                doc_collection=doc_collection,
+                cache_collection=self._cache_collection,
+            ) as resolve:
 
                 async def resolve_and_enqueue(doc):
                     async with sem:
