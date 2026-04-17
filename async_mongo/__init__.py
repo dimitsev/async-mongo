@@ -7,6 +7,8 @@ from .link_resolvers import LinkResolver, get_link_resolver, normalize_link_reso
 
 from .process_fns import visualize_nested_dict, flatten_dict, nest_dict, unpickle, get_process_fn
 
-from .main import load_local, load_remote, serve
+from .local.standalone import load_local
+from .remote.client import load_remote
+from .remote.server import serve
 
 from .legacy import _get_encoded

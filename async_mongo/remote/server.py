@@ -1,5 +1,8 @@
 import asyncio
+import argparse
+import atexit
 import pickle
+import signal
 import struct
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -220,3 +223,67 @@ class ProcessingService:
         if use_cache:
             tasks.append(cache_writer(cache_queue, cache_coll))
         await asyncio.gather(*tasks)
+
+
+def serve(
+    mongo_ip: str,
+    mongo_port: int,
+    rpc_bind: str,
+    rpc_port: int,
+    stream_bind: str,
+    stream_port: int,
+):
+    r"""Start the NAS processing server. Blocks until SIGINT/SIGTERM.
+
+    Run from the command line::
+
+        python -m async_mongo.main --mongo-ip 127.0.0.1 --rpc-port 5000
+    """
+    from sipyco.asyncio_tools import atexit_register_coroutine
+    from sipyco.pc_rpc import Server as RPCServer
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    atexit.register(loop.close)
+
+    service = ProcessingService(loop, mongo_ip=mongo_ip, mongo_port=mongo_port)
+
+    rpc_server = RPCServer({"processing": service}, allow_parallel=True)
+    loop.run_until_complete(rpc_server.start(rpc_bind, rpc_port))
+    atexit_register_coroutine(rpc_server.stop, loop=loop)
+
+    stream_server = loop.run_until_complete(
+        asyncio.start_server(service._handle_stream, stream_bind, stream_port)
+    )
+
+    shutdown = asyncio.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, shutdown.set)
+    try:
+        loop.run_until_complete(shutdown.wait())
+    finally:
+        stream_server.close()
+        loop.run_until_complete(stream_server.wait_closed())
+
+
+def _cli():
+    parser = argparse.ArgumentParser(description="async_mongo NAS processing server")
+    parser.add_argument("--mongo-ip", default="127.0.0.1", help="MongoDB host (default: 127.0.0.1)")
+    parser.add_argument("--mongo-port", type=int, default=27017, help="MongoDB port (default: 27017)")
+    parser.add_argument("--rpc-bind", default="0.0.0.0", help="RPC bind address (default: 0.0.0.0)")
+    parser.add_argument("--rpc-port", type=int, default=5000, help="RPC port (default: 5000)")
+    parser.add_argument("--stream-bind", default="0.0.0.0", help="Stream bind address (default: 0.0.0.0)")
+    parser.add_argument("--stream-port", type=int, default=5001, help="Stream port (default: 5001)")
+    args = parser.parse_args()
+    serve(
+        mongo_ip=args.mongo_ip,
+        mongo_port=args.mongo_port,
+        rpc_bind=args.rpc_bind,
+        rpc_port=args.rpc_port,
+        stream_bind=args.stream_bind,
+        stream_port=args.stream_port,
+    )
+
+
+if __name__ == "__main__":
+    _cli()

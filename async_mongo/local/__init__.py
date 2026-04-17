@@ -1,1 +1,1 @@
-from .standalone import find_and_process
+from .standalone import load_local

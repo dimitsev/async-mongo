@@ -128,10 +128,39 @@ class MongoStreamerClient:
         return results
 
 
-async def main():
-    async with MongoStreamerClient() as client:
-        results = await client.run("mydb", "mycoll")
+async def load_remote(
+    database: str,
+    collection: str,
+    extract_fn_factory: str = "dummy",
+    extract_fn_kwargs: dict = None,
+    server_ip: str = "10.0.0.10",
+    rpc_port: int = 5000,
+    stream_port: int = 5001,
+    n_semaphore_resolver: int = 128,
+    n_threads_server: int = None,
+    n_threads_client: int = 1,
+    **find_kwargs,
+) -> list[dict]:
+    r"""Load and process documents via the remote NAS-based pipeline.
 
+    Usage::
 
-if __name__ == "__main__":
-    asyncio.run(main())
+        results = await load_remote(database="mydb", collection="mycoll",
+                                    server_ip="10.0.0.10")
+    """
+    async with MongoStreamerClient(
+        server_ip=server_ip,
+        rpc_port=rpc_port,
+        stream_port=stream_port,
+    ) as client:
+        results = await client.run(
+            database=database,
+            collection=collection,
+            find_kwargs=find_kwargs or None,
+            extract_fn_factory=extract_fn_factory,
+            extract_fn_kwargs=extract_fn_kwargs,
+            resolver_concurrency=n_semaphore_resolver,
+            n_threads_server=n_threads_server,
+            n_threads_client=n_threads_client,
+        )
+    return results
