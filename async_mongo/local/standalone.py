@@ -160,6 +160,12 @@ async def load_local(
                 await cache_queue.put(None)
 
     tasks = [producer(), resolver(), consumer()]
+
     if use_cache:
-        tasks.append(cache_writer(loop, cache_queue, cache_coll))
+        tasks.append(cache_writer(
+            loop = loop,
+            cache_queue = cache_queue,
+            cache_coll = cache_coll,
+        ))
+    
     return (await asyncio.gather(*tasks))[2]
