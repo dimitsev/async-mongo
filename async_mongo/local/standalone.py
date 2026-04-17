@@ -16,10 +16,10 @@ from ..process_fns import get_process_fn
 async def load_local(
     mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient,
     database: str,
-    collection: str,
+    doc_collection: str,
     cache_collection: str = "cache",
     extract_fn_factory: str = "dummy",
-    extract_fn_kwargs: dict = None,
+    extract_fn_kwargs: dict = {},
     ### user overrides ###
     link_resolver: typing.Literal["dummy"] | typing.Callable | type = None, # if provided, overrides the internally built link resolver
     process_fn: typing.Callable = None, # if provided, overrides the internally built process_fn
@@ -39,15 +39,12 @@ async def load_local(
     show_consumer_progress: bool = True,
     **find_kwargs,
 ) -> list[dict]:
-    r"""Load and process documents from MongoDB using the local standalone pipeline.
+    r"""Wrap with:
 
-    Usage::
-
-        async with pymongo.asynchronous.mongo_client.AsyncMongoClient(ip, port) as mongo:
-            results = await load_local(mongo=mongo, database="mydb", collection="mycoll")
+    async with pymongo.asynchronous.mongo_client.AsyncMongoClient(ip, port) as mongo:
+        results = await async_mongo.load_local(mongo=mongo, database="mydb", doc_collection="mycoll")
     """
 
-    extract_fn_kwargs = extract_fn_kwargs or {}
     factory = EXTRACT_FN_FACTORIES[extract_fn_factory]
     extract_fn = factory(**extract_fn_kwargs)
 
@@ -93,10 +90,10 @@ async def load_local(
     if n_threads_consumer is None:
         n_threads_consumer = psutil.cpu_count(logical=False)-1
 
-    coll = mongo[database][collection]
+    doc_coll = mongo[database][doc_collection]
 
     count_kwargs = {k: v for k, v in find_kwargs.items() if k in ["skip", "limit", "collation", "hint"]}
-    n_docs = await coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
+    n_docs = await doc_coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
 
     loading_queue = asyncio.Queue()
     processing_queue = asyncio.Queue(maxsize=1000)
@@ -104,7 +101,7 @@ async def load_local(
 
     async def producer():
         with tqdm(total=n_docs, desc="exp. shots (network-limited)", position=0, leave=True, disable=not show_producer_progress) as bar:
-            async with coll.find(**find_kwargs) as cursor:
+            async with doc_coll.find(**find_kwargs) as cursor:
                 async for doc in cursor:
                     await loading_queue.put(doc)
                     bar.update(1)
@@ -114,7 +111,7 @@ async def load_local(
         sem = asyncio.Semaphore(n_semaphore_resolver)
 
         with tqdm(total=n_docs, desc="pictures (network-limited)", position=1, leave=True, disable=not show_resolver_progress) as bar:
-            async with link_resolver(mongo, database, collection) as resolve:
+            async with link_resolver(mongo, database, doc_collection) as resolve:
 
                 async def resolve_and_enqueue(doc):
                     async with sem:
