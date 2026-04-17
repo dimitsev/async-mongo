@@ -2,6 +2,9 @@ import typing
 import pickle
 import re
 import time
+import asyncio
+
+from .cache import get_cache_sink
 
 
 def visualize_nested_dict(
@@ -70,28 +73,42 @@ def unpickle(doc: dict) -> dict:
 def get_process_fn(
     extract_fn: typing.Callable = None, # closure `(doc, pic_key) -> extracted_dict` with a `.matches(key)` attribute
     toss_keys: list[str] = [], # these keys are deleted; accepts regex
-    keep_keys: list[str] = [], # **only** these keys are kept; accepts regex; **overrides** `toss_keys`!
+    keep_keys: list[str] = [], # **only** these keys are kept; accepts regex
     record_processing_time: bool = False,
-    cache_sink: typing.Callable = None, # thread-safe `(pictures_id, pic_key, extracted) -> None`; None disables cache writes
+    ### CACHE-RELATED ARGUMENTS ###
+    use_cache: bool = False,
+    loop: asyncio.AbstractEventLoop = None,
+    cache_queue: asyncio.Queue = None,
+    extract_code_hash: str = None,
+    extract_kwargs_hash: str = None,
 ) -> typing.Callable:
 
-    if len(keep_keys) > 0:
+    if len(keep_keys) > 0 and len(toss_keys) > 0:
         keep_pattern = re.compile("|".join(f"(?:{r})" for r in keep_keys))
-
+        toss_pattern = re.compile("|".join(f"(?:{r})" for r in toss_keys))
         def keep(key: str) -> bool:
-            return bool(keep_pattern.match(key))
-
+            return bool(keep_pattern.match(key)) and not bool(toss_pattern.match(key))
     elif len(toss_keys) > 0:
         toss_pattern = re.compile("|".join(f"(?:{r})" for r in toss_keys))
-
         def keep(key: str) -> bool:
             return not bool(toss_pattern.match(key))
-
+    elif len(keep_keys) > 0:
+        keep_pattern = re.compile("|".join(f"(?:{r})" for r in keep_keys))
+        def keep(key: str) -> bool:
+            return bool(keep_pattern.match(key))
     else:
         def keep(key: str) -> bool:
             return True
 
     has_extract = extract_fn is not None and hasattr(extract_fn, "matches")
+
+    if use_cache:
+        cache_sink = get_cache_sink(
+            loop = loop,
+            cache_queue = cache_queue,
+            extract_code_hash = extract_code_hash,
+            extract_kwargs_hash = extract_kwargs_hash,
+        )
 
     def _process(doc: dict) -> dict:
 
@@ -108,11 +125,12 @@ def get_process_fn(
             for pic_key in pic_keys:
                 try:
                     extracted = extract_fn(doc, pic_key)
+                    for k, v in extracted.items():
+                        doc[k] = v
+                    if use_cache and pictures_id is not None:
+                        cache_sink(pictures_id, pic_key, extracted)
                 except Exception as e:
                     doc.setdefault("extract_errors", {})[pic_key] = repr(e)
-                    continue
-                if cache_sink is not None and pictures_id is not None:
-                    cache_sink(pictures_id, pic_key, extracted)
 
         doc = {k: v for k, v in doc.items() if keep(k)}
 

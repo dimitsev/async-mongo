@@ -27,23 +27,22 @@ def normalize_link_resolver(
     link_resolver: typing.Literal["dummy"] | typing.Callable | type,
 ) -> type:
     
-    if link_resolver == "dummy":
-        return LinkResolverDummy
-    
     if isinstance(link_resolver, type):
         return link_resolver
+    
+    if link_resolver == "dummy":
+        return LinkResolverDummy
     
     if callable(link_resolver):
 
         @contextlib.asynccontextmanager
         async def factory(*args, **kwargs):
-
             async def resolve(doc: dict) -> dict:
                 result = link_resolver(doc)
                 if asyncio.iscoroutine(result):
                     return await result
-                return result
-            
+                else:
+                    return result
             yield resolve
         
         return factory
@@ -59,27 +58,28 @@ def get_link_resolver(
     tweezer_pic_include: dict[str, list[int]] = {"bottom": [], "top": []}, # **only** these pictures leave the Mongo server (default does not filter)
     # (You can give numbers that don't exist in the database; they have no effect.)
     ### CACHE-RELATED ARGUMENTS ###
-    keep_pictures: bool = False, # used in `extract_fn`; if True, cache is not used
+    use_cache: bool = False,
     extract_code_hash: str = "",
     extract_kwargs_hash: str = "",
-):
+) -> type:
+    
     tweezer_pic_pattern = re.compile(r"^tweezer_pic_(?P<index>\d+)_(?P<camera>\w+)$")
     tweezer_pic_camera = {cam: (tweezer_pic_camera in ["all", cam]) for cam in ["bottom", "top"]}
     tweezer_pic_excl_filtering = any([len(l) > 0 for l in tweezer_pic_exclude.values()])
     tweezer_pic_incl_filtering = any([len(l) > 0 for l in tweezer_pic_include.values()])
-    use_cache = not keep_pictures
-
+    
     class LinkResolver:
         
         def __init__(
             self,
             mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient, # is handled externally; no need to close
             database: str,
-            collection: str,
+            doc_collection: str,
+            cache_collection: str,
         ):
             # instantiate mongo objects here; no need to clean them up
-            self.pictures_coll = mongo[database]["pictures"]
-            self.cache_coll = mongo[database]["cache"]
+            self.pictures_coll = mongo[database][doc_collection]
+            self.cache_coll = mongo[database][cache_collection]
             # self.agridfs = gridfs.AsyncGridFS(mongo[database])
         
         
@@ -99,10 +99,11 @@ def get_link_resolver(
             # preserve the pictures ObjectId for cache writers downstream
             doc["_pictures_id"] = doc["pictures"]
 
-            if self.use_cache and len(tweezer_pic_keys) > 0:
-                doc, tweezer_pic_keys = await self.apply_cache(doc, tweezer_pic_keys)
-
-            fetch_keys = tweezer_pic_keys + other_pic_keys
+            if use_cache and len(tweezer_pic_keys) > 0:
+                doc, cache_misses = await self.apply_cache(doc, tweezer_pic_keys)
+                fetch_keys = cache_misses + other_pic_keys
+            else:
+                fetch_keys = tweezer_pic_keys + other_pic_keys
 
             if fetch_keys:
                 doc["pictures"] = await self.pictures_coll.find_one(
@@ -184,3 +185,5 @@ def get_link_resolver(
             cache_misses = [k for k in tweezer_pic_keys if k not in cache_hits]
             
             return doc, cache_misses
+    
+    return LinkResolver

@@ -7,7 +7,7 @@ import psutil
 import pymongo.asynchronous.mongo_client
 from tqdm.auto import tqdm
 
-from ..cache import compute_extract_hashes, make_cache_sink, cache_writer
+from ..cache import compute_extract_hashes, cache_writer
 from ..extract_fns import EXTRACT_FN_FACTORIES
 from ..link_resolvers import get_link_resolver, normalize_link_resolver
 from ..process_fns import get_process_fn
@@ -18,19 +18,19 @@ async def load_local(
     database: str,
     doc_collection: str,
     cache_collection: str = "cache",
-    extract_fn_factory: str = "dummy",
+    extract_fn_factory: typing.Literal["dummy", "roi", "tweezers"] = "tweezers", # see `EXTRACT_FN_FACTORIES.keys()`
     extract_fn_kwargs: dict = {},
-    ### user overrides ###
-    link_resolver: typing.Literal["dummy"] | typing.Callable | type = None, # if provided, overrides the internally built link resolver
-    process_fn: typing.Callable = None, # if provided, overrides the internally built process_fn
-    ### get_process_fn arguments (ignored if `process_fn` is provided) ###
-    toss_keys: list[str] = [],
-    keep_keys: list[str] = [],
-    record_processing_time: bool = False,
     ### get_link_resolver arguments (ignored if `link_resolver` is provided) ###
     tweezer_pic_camera: typing.Literal["all", "bottom", "top"] = "all",
     tweezer_pic_exclude: dict[str, list[int]] = None,
     tweezer_pic_include: dict[str, list[int]] = None,
+    ### get_process_fn arguments (ignored if `process_fn` is provided) ###
+    toss_keys: list[str] = [],
+    keep_keys: list[str] = [],
+    record_processing_time: bool = False,
+    ### user overrides ###
+    link_resolver: typing.Literal["dummy"] | typing.Callable | type = None, # if provided, overrides the internally built link resolver
+    process_fn: typing.Callable = None, # if provided, overrides the internally built process_fn
     ### pipeline arguments ###
     n_semaphore_resolver: int = 128,
     n_threads_consumer: int = None,
@@ -44,41 +44,50 @@ async def load_local(
     async with pymongo.asynchronous.mongo_client.AsyncMongoClient(ip, port) as mongo:
         results = await async_mongo.load_local(mongo=mongo, database="mydb", doc_collection="mycoll")
     """
+    
+    use_cache = extract_fn_factory == "tweezers" and not extract_fn_kwargs.get("keep_pictures", False)
 
-    factory = EXTRACT_FN_FACTORIES[extract_fn_factory]
-    extract_fn = factory(**extract_fn_kwargs)
+    link_resolver_kwargs = {
+        "tweezer_pic_camera": tweezer_pic_camera,
+        "tweezer_pic_exclude": tweezer_pic_exclude,
+        "tweezer_pic_include": tweezer_pic_include,
+        "use_cache": use_cache,
+    }
 
-    use_cache = (
-        extract_fn_factory == "tweezers"
-        and not extract_fn_kwargs.get("keep_pictures", False)
-    )
+    process_fn_kwargs = {
+        "extract_fn": EXTRACT_FN_FACTORIES[extract_fn_factory](**extract_fn_kwargs),
+        "toss_keys": toss_keys,
+        "keep_keys": keep_keys,
+        "record_processing_time": record_processing_time,
+        "use_cache": use_cache,
+    }
+
+    loop = asyncio.get_running_loop()
 
     if use_cache:
-        extract_code_hash, extract_kwargs_hash = compute_extract_hashes(factory, extract_fn_kwargs)
+        extract_code_hash, extract_kwargs_hash = compute_extract_hashes(
+            extract_fn_factory = EXTRACT_FN_FACTORIES[extract_fn_factory],
+            extract_fn_kwargs = extract_fn_kwargs,
+        )
         cache_coll = mongo[database][cache_collection]
         cache_queue = asyncio.Queue()
-        cache_sink = make_cache_sink(asyncio.get_running_loop(), cache_queue, extract_code_hash, extract_kwargs_hash)
+
+        link_resolver_kwargs["extract_code_hash"] = extract_code_hash
+        link_resolver_kwargs["extract_kwargs_hash"] = extract_kwargs_hash
+
+        process_fn_kwargs["loop"] = loop
+        process_fn_kwargs["cache_queue"] = cache_queue
+        process_fn_kwargs["extract_code_hash"] = extract_code_hash
+        process_fn_kwargs["extract_kwargs_hash"] = extract_kwargs_hash
+
+    if link_resolver is None:
+        link_resolver = get_link_resolver(**link_resolver_kwargs)
+    else: # user override
+        # convert to object with async context manager implementation
+        link_resolver = normalize_link_resolver(link_resolver)
 
     if process_fn is None:
-        process_fn = get_process_fn(
-            extract_fn=extract_fn,
-            toss_keys=toss_keys,
-            keep_keys=keep_keys,
-            record_processing_time=record_processing_time,
-            cache_sink=cache_sink if use_cache else None,
-        )
-
-    if link_resolver is not None:
-        link_resolver = normalize_link_resolver(link_resolver)
-    else:
-        link_resolver = get_link_resolver(
-            tweezer_pic_camera=tweezer_pic_camera,
-            tweezer_pic_exclude=tweezer_pic_exclude,
-            tweezer_pic_include=tweezer_pic_include,
-            keep_pictures=extract_fn_kwargs.get("keep_pictures", False),
-            extract_code_hash=extract_code_hash if use_cache else "",
-            extract_kwargs_hash=extract_kwargs_hash if use_cache else "",
-        )
+        process_fn = get_process_fn(**process_fn_kwargs)
 
     if n_threads_consumer is None:
         n_threads_consumer = psutil.cpu_count(logical=False)-1
@@ -90,7 +99,6 @@ async def load_local(
 
     loading_queue = asyncio.Queue()
     processing_queue = asyncio.Queue(maxsize=1000)
-    loop = asyncio.get_running_loop()
 
     async def producer():
         with tqdm(total=n_docs, desc="exp. shots (network-limited)", position=0, leave=True, disable=not show_producer_progress) as bar:
@@ -153,5 +161,5 @@ async def load_local(
 
     tasks = [producer(), resolver(), consumer()]
     if use_cache:
-        tasks.append(cache_writer(cache_queue, cache_coll))
+        tasks.append(cache_writer(loop, cache_queue, cache_coll))
     return (await asyncio.gather(*tasks))[2]

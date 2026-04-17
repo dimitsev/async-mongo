@@ -5,13 +5,14 @@ import numpy as np
 
 
 def get_extract_roi(
+    imaging_type: typing.Literal["absorption", "fluorescence"],
     x0: int = 0,
     y0: int = 0,
     w: int = -1,
     h: int = -1,
-    imaging_type: str = "absorption",
-    keep_pictures: bool = False,
+    keep_pictures: bool = True,
 ) -> typing.Callable:
+    
     r"""Returns a per-picture extractor `(doc, pic_key) -> extracted_snapshot`.
     The returned callable carries a `.matches(key)` helper for `process_fn` to
     iterate over pic keys without knowing the regex."""
@@ -31,6 +32,7 @@ def get_extract_roi(
         return bool(mot_pic_pattern.match(key))
 
     def extract_fn(doc: dict, pic_key: str) -> dict:
+
         mot = doc[pic_key].astype(np.float64)
         bkg = doc["pictures.background_pic"].astype(np.float64)
 
@@ -43,7 +45,7 @@ def get_extract_roi(
 
         if not keep_pictures:
             del doc[pic_key]
-            doc.pop("pictures.background_pic", None)
+            del doc["pictures.background_pic"]
 
         return {"pictures.roi_image": roi_image, "roi_counts": counts}
 

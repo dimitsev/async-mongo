@@ -13,7 +13,7 @@ import pymongo.asynchronous.mongo_client
 from ..extract_fns import EXTRACT_FN_FACTORIES
 from ..link_resolvers import get_link_resolver
 from ..process_fns import get_process_fn
-from ..cache import compute_extract_hashes, make_cache_sink, cache_writer
+from ..cache import compute_extract_hashes, get_cache_sink, cache_writer
 
 FRAME_HEADER = struct.Struct("!I")
 
@@ -135,7 +135,7 @@ class ProcessingService:
             extract_code_hash, extract_kwargs_hash = compute_extract_hashes(factory, extract_fn_kwargs)
             cache_coll = mongo[database][self._cache_collection]
             cache_queue = asyncio.Queue()
-            cache_sink = make_cache_sink(loop, cache_queue, extract_code_hash, extract_kwargs_hash)
+            cache_sink = get_cache_sink(loop, cache_queue, extract_code_hash, extract_kwargs_hash)
         else:
             extract_code_hash = ""
             extract_kwargs_hash = ""
