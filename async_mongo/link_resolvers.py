@@ -51,7 +51,6 @@ def normalize_link_resolver(
 
 
 def get_link_resolver(
-    self,
     ### PROJECTION-RELATED ARGUMENTS ###
     tweezer_pic_camera: typing.Literal["all", "bottom", "top"] = "all", # **only** pictures from these cameras leave the Mongo server
     tweezer_pic_exclude: dict[str, list[int]] = {"bottom": [], "top": []}, # these pictures never leave the Mongo server

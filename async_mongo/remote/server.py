@@ -40,6 +40,9 @@ class ProcessingService:
               cache_collection: str = "cache",
               extract_fn_factory: str = "tweezers",
               extract_fn_kwargs: dict = None,
+              tweezer_pic_camera: str = "all",
+              tweezer_pic_exclude: dict = None,
+              tweezer_pic_include: dict = None,
               toss_keys: list = None,
               keep_keys: list = None,
               record_processing_time: bool = False) -> dict:
@@ -57,6 +60,9 @@ class ProcessingService:
         self._cache_collection = cache_collection
         self._extract_fn_factory = extract_fn_factory
         self._extract_fn_kwargs = extract_fn_kwargs
+        self._tweezer_pic_camera = tweezer_pic_camera
+        self._tweezer_pic_exclude = tweezer_pic_exclude
+        self._tweezer_pic_include = tweezer_pic_include
         self._toss_keys = toss_keys or []
         self._keep_keys = keep_keys or []
         self._record_processing_time = record_processing_time
@@ -128,6 +134,9 @@ class ProcessingService:
         )
 
         link_resolver_kwargs = {
+            "tweezer_pic_camera": self._tweezer_pic_camera,
+            "tweezer_pic_exclude": self._tweezer_pic_exclude,
+            "tweezer_pic_include": self._tweezer_pic_include,
             "use_cache": use_cache,
         }
 

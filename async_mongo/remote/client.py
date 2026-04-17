@@ -27,7 +27,10 @@ class MongoStreamerClient:
         await self.rpc_client.close_rpc()
 
     async def run(self, database, doc_collection, find_kwargs=None,
+                  cache_collection="cache",
                   extract_fn_factory="tweezers", extract_fn_kwargs=None,
+                  tweezer_pic_camera="all",
+                  tweezer_pic_exclude=None, tweezer_pic_include=None,
                   resolver_concurrency=128,
                   n_threads_server=None, n_threads_client=1,
                   loading_queue_size=0, processing_queue_size=1000,
@@ -45,8 +48,12 @@ class MongoStreamerClient:
             processing_queue_size=processing_queue_size,
             stream_queue_size=stream_queue_size,
             resolver_concurrency=resolver_concurrency,
+            cache_collection=cache_collection,
             extract_fn_factory=extract_fn_factory,
             extract_fn_kwargs=extract_fn_kwargs or {},
+            tweezer_pic_camera=tweezer_pic_camera,
+            tweezer_pic_exclude=tweezer_pic_exclude,
+            tweezer_pic_include=tweezer_pic_include,
         )
         bar_descriptions = config["bar_descriptions"]
         frame_header = struct.Struct(config["frame_header_format"])
@@ -131,14 +138,20 @@ class MongoStreamerClient:
 async def load_remote(
     database: str,
     doc_collection: str,
+    cache_collection: str = "cache",
     extract_fn_factory: str = "tweezers",
-    extract_fn_kwargs: dict = None,
-    server_ip: str = "10.0.0.10",
-    rpc_port: int = 5000,
-    stream_port: int = 5001,
+    extract_fn_kwargs: dict = {},
+    ### get_link_resolver arguments ###
+    tweezer_pic_camera: str = "all",
+    tweezer_pic_exclude: dict = None,
+    tweezer_pic_include: dict = None,
+    ### pipeline arguments ###
     n_semaphore_resolver: int = 128,
     n_threads_server: int = None,
     n_threads_client: int = 1,
+    server_ip: str = "10.0.0.10",
+    rpc_port: int = 5000,
+    stream_port: int = 5001,
     **find_kwargs,
 ) -> list[dict]:
     r"""Load and process documents via the remote NAS-based pipeline.
@@ -157,8 +170,12 @@ async def load_remote(
             database=database,
             doc_collection=doc_collection,
             find_kwargs=find_kwargs or None,
+            cache_collection=cache_collection,
             extract_fn_factory=extract_fn_factory,
             extract_fn_kwargs=extract_fn_kwargs,
+            tweezer_pic_camera=tweezer_pic_camera,
+            tweezer_pic_exclude=tweezer_pic_exclude,
+            tweezer_pic_include=tweezer_pic_include,
             resolver_concurrency=n_semaphore_resolver,
             n_threads_server=n_threads_server,
             n_threads_client=n_threads_client,

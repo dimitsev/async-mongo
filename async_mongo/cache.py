@@ -109,7 +109,7 @@ def get_cache_writer(
             on_batch_written(len(batch))
 
     async def cache_writer():
-        pending = set()
+        flush_tasks = []
         batch = []
         try:
             while True:
@@ -124,23 +124,17 @@ def get_cache_writer(
                     try:
                         entry = await asyncio.wait_for(cache_queue.get(), timeout=remaining)
                     except asyncio.TimeoutError: # write `batch`
-                        task = asyncio.create_task(_flush(batch))
-                        pending.add(task)
-                        task.add_done_callback(pending.discard)
+                        flush_tasks.append(asyncio.create_task(_flush(batch)))
                         batch = []
                     else: # `deadline` not reached yet
                         if entry is None: # exit condition
-                            task = asyncio.create_task(_flush(batch))
-                            pending.add(task)
-                            task.add_done_callback(pending.discard)
+                            flush_tasks.append(asyncio.create_task(_flush(batch)))
                             break
                         batch.append(entry)
                         if len(batch) >= batch_size: # write `batch`
-                            task = asyncio.create_task(_flush(batch))
-                            pending.add(task)
-                            task.add_done_callback(pending.discard)
+                            flush_tasks.append(asyncio.create_task(_flush(batch)))
                             batch = []
-            await asyncio.gather(*pending)
+            await asyncio.gather(*flush_tasks)
         finally:
             if on_finished is not None:
                 on_finished()
