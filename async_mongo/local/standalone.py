@@ -154,14 +154,13 @@ async def load_local(
 
                 futures = []
                 with ThreadPoolExecutor(max_workers=n_threads_consumer) as executor:
-
                     while True:
                         doc = await processing_queue.get()
                         if doc is None:
                             break
                         futures.append(loop.run_in_executor(executor, process_fn_tqdm, doc))
-
                     results = list(await asyncio.gather(*futures))
+            
             return results
         finally:
             if use_cache:
