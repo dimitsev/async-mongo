@@ -18,7 +18,8 @@ async def load_local(
     database: str,
     doc_collection: str,
     cache_collection: str = "cache",
-    extract_fn_factory: typing.Literal["dummy", "roi", "tweezers"] = "tweezers", # see `EXTRACT_FN_FACTORIES.keys()`
+    ### extract_fn arguments ###
+    extract_fn_factory: typing.Callable | typing.Literal["dummy", "roi", "tweezers"] = "tweezers", # see `EXTRACT_FN_FACTORIES.keys()`
     extract_fn_kwargs: dict = {},
     ### get_link_resolver arguments (ignored if `link_resolver` is provided) ###
     tweezer_pic_camera: typing.Literal["all", "bottom", "top"] = "all",
@@ -48,6 +49,11 @@ async def load_local(
     
     use_cache = extract_fn_factory == "tweezers" and not extract_fn_kwargs.get("keep_pictures", False)
 
+    if not callable(extract_fn_factory):
+        extract_fn_factory = EXTRACT_FN_FACTORIES[extract_fn_factory]
+
+    loop = asyncio.get_running_loop()
+
     link_resolver_kwargs = {
         "tweezer_pic_camera": tweezer_pic_camera,
         "tweezer_pic_exclude": tweezer_pic_exclude,
@@ -56,18 +62,16 @@ async def load_local(
     }
 
     process_fn_kwargs = {
-        "extract_fn": EXTRACT_FN_FACTORIES[extract_fn_factory](**extract_fn_kwargs),
+        "extract_fn": extract_fn_factory(**extract_fn_kwargs),
         "toss_keys": toss_keys,
         "keep_keys": keep_keys,
         "record_processing_time": record_processing_time,
         "use_cache": use_cache,
     }
 
-    loop = asyncio.get_running_loop()
-
     if use_cache:
         extract_code_hash, extract_kwargs_hash = compute_extract_hashes(
-            extract_fn_factory = EXTRACT_FN_FACTORIES[extract_fn_factory],
+            extract_fn_factory = extract_fn_factory,
             extract_fn_kwargs = extract_fn_kwargs,
         )
         cache_coll = mongo[database][cache_collection]
