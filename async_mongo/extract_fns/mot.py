@@ -31,7 +31,7 @@ def get_extract_roi(
     def matches(key: str) -> bool:
         return bool(mot_pic_pattern.match(key))
 
-    def extract_fn(doc: dict, pic_key: str) -> dict:
+    def extract_fn(doc: dict, pic_key: str) -> tuple[dict, dict]:
 
         mot = doc[pic_key].astype(np.float64)
         bkg = doc["pictures.background_pic"].astype(np.float64)
@@ -40,14 +40,14 @@ def get_extract_roi(
         roi_image = analyzed[y0:y0+h, x0:x0+w]
         counts = float(np.sum(roi_image))
 
-        doc["pictures.roi_image"] = roi_image
-        doc["roi_counts"] = counts
+        extracted = {"pictures.roi_image": roi_image, "roi_counts": counts}
+        doc.update(extracted)
 
         if not keep_pictures:
             del doc[pic_key]
             del doc["pictures.background_pic"]
 
-        return {"pictures.roi_image": roi_image, "roi_counts": counts}
+        return doc, extracted
 
     extract_fn.matches = matches
     return extract_fn

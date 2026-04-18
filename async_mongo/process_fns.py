@@ -124,9 +124,7 @@ def get_process_fn(
             pic_keys = [k for k in list(doc.keys()) if extract_fn.matches(k)]
             for pic_key in pic_keys:
                 try:
-                    extracted = extract_fn(doc, pic_key)
-                    for k, v in extracted.items():
-                        doc[k] = v
+                    doc, extracted = extract_fn(doc, pic_key)
                     if use_cache and pictures_id is not None:
                         cache_sink(pictures_id, pic_key, extracted)
                 except Exception as e:

@@ -1,5 +1,6 @@
 import typing
 import re
+import functools
 
 import numpy as np
 import numba
@@ -42,6 +43,48 @@ def roi_sums(
     return out
 
 
+def _add_keys_homog(
+    doc: dict,
+    image: np.ndarray,
+    suffix: str,
+    rois_arr: np.ndarray,
+    bkg_val: int|float,
+) -> tuple[dict, dict]:
+    v = roi_cutouts(image, rois_arr) - bkg_val
+    extracted = {
+        "rois"+suffix: v,
+        "sums"+suffix: v.sum(axis=(1,2)),
+    }
+    return doc|extracted, extracted
+
+
+def _add_keys_inhomog(
+    doc: dict,
+    image: np.ndarray,
+    suffix: str,
+    rois_arr: np.ndarray,
+    bkg_val: int|float,
+) -> tuple[dict, dict]:
+    extracted = {
+        "rois"+suffix: [image[y0:y1,x0:x1] - bkg_val for x0, x1, y0, y1 in rois_arr],
+        "sums"+suffix: roi_sums(image, rois_arr, bkg_val),
+    }
+    return doc|extracted, extracted
+
+
+def _add_keys_sums_only(
+    doc: dict,
+    image: np.ndarray,
+    suffix: str,
+    rois_arr: np.ndarray,
+    bkg_val: int|float,
+) -> tuple[dict, dict]:
+    extracted = {
+        "sums"+suffix: roi_sums(image, rois_arr, bkg_val),
+    }
+    return doc|extracted, extracted
+
+
 def get_extract_tweezers(
     rois: dict[str, np.ndarray], # format: {"bottom": [[x0, x1, y0, y1], ...], "top": [[x0, x1, y0, y1], ...]}
     keep_roi_arrays: bool = False, # example: "rois_1_bottom" is an np.ndarray with shape (n_rois, roi_height, roi_width)
@@ -51,9 +94,11 @@ def get_extract_tweezers(
     deconvolve_psf: bool = False,
     psf: dict[str, np.ndarray] = None, # e.g. {"bottom": array0, "top": array1}
 ) -> typing.Callable:
-    r"""Returns a per-picture extractor `(doc, pic_key) -> extracted_snapshot`.
-    The returned callable carries a `.matches(key)` helper for `process_fn` to
-    iterate over tweezer pic keys without knowing the regex."""
+    r"""Returns a per-picture extractor `(doc, pic_key) -> (doc, extracted)`.
+    `doc` is what reaches the user; `extracted` is the subset of newly added
+    keys, used for cache writes. The returned callable carries a
+    `.matches(key)` helper for `process_fn` to iterate over tweezer pic keys
+    without knowing the regex."""
 
     rois = {k: v.astype(np.int64) for k, v in rois.items() if v is not None}
 
@@ -69,31 +114,17 @@ def get_extract_tweezers(
 
     add_key_funcs = {}
     for cam, rois_arr in rois.items():
-
         if keep_roi_arrays:
             x0, x1, y0, y1 = rois_arr.T
             h = y1 - y0
             w = x1 - x0
-
-            if h.min() == h.max() and w.min() == w.max(): # ROI dimensions are homogeneous
-                def _add_keys(doc: dict, image: np.ndarray, suffix: str, _r=rois_arr, _b=bkg_val[cam]) -> dict:
-                    v = roi_cutouts(image, _r) - _b
-                    doc["rois"+suffix] = v
-                    doc["sums"+suffix] = v.sum(axis=(1,2))
-                    return doc
-
-            else: # ROI dimensions are inhomogeneous
-                def _add_keys(doc: dict, image: np.ndarray, suffix: str, _r=rois_arr, _b=bkg_val[cam]) -> dict:
-                    doc["rois"+suffix] = [image[y0:y1,x0:x1] - _b for x0, x1, y0, y1 in _r]
-                    doc["sums"+suffix] = roi_sums(image, _r, _b)
-                    return doc
-
+            if h.min() == h.max() and w.min() == w.max():
+                fn = _add_keys_homog
+            else:
+                fn = _add_keys_inhomog
         else:
-            def _add_keys(doc: dict, image: np.ndarray, suffix: str, _r=rois_arr, _b=bkg_val[cam]) -> dict:
-                doc["sums"+suffix] = roi_sums(image, _r, _b)
-                return doc
-
-        add_key_funcs[cam] = _add_keys
+            fn = _add_keys_sums_only
+        add_key_funcs[cam] = functools.partial(fn, rois_arr=rois_arr, bkg_val=bkg_val[cam])
 
     tweezer_pic_pattern = re.compile(r"^pictures\.tweezer_pic(?P<suffix>_\d+_(?P<camera>\w+))$")
 
@@ -101,7 +132,7 @@ def get_extract_tweezers(
         m = tweezer_pic_pattern.match(key)
         return bool(m) and m.group("camera") in add_key_funcs
 
-    def extract_fn(doc: dict, pic_key: str) -> dict:
+    def extract_fn(doc: dict, pic_key: str) -> tuple[dict, dict]:
         m = tweezer_pic_pattern.match(pic_key)
         suffix, cam = m.group("suffix", "camera")
 
@@ -116,17 +147,14 @@ def get_extract_tweezers(
         if image.dtype != np.float64:
             image = image.astype(np.float64)
 
-        pre_keys = set(doc.keys())
-        add_key_funcs[cam](doc, image, suffix)
-        new_keys = set(doc.keys()) - pre_keys
-        extracted = {k: doc[k] for k in new_keys}
+        doc, extracted = add_key_funcs[cam](doc, image, suffix)
 
         if keep_pictures:
             doc[pic_key.removeprefix("pictures.")] = doc.pop(pic_key)
         else:
             del doc[pic_key]
 
-        return extracted
+        return doc, extracted
 
     extract_fn.matches = matches
     return extract_fn
