@@ -94,6 +94,7 @@ def get_extract_tweezers(
     deconvolve_psf: bool = False,
     psf: dict[str, np.ndarray] = None, # e.g. {"bottom": array0, "top": array1}
 ) -> typing.Callable:
+    
     r"""Returns a per-picture extractor `(doc, pic_key) -> (doc, extracted)`.
     `doc` is what reaches the user; `extracted` is the subset of newly added
     keys, used for cache writes. The returned callable carries a
@@ -130,7 +131,7 @@ def get_extract_tweezers(
 
     def matches(key: str) -> bool:
         m = tweezer_pic_pattern.match(key)
-        return bool(m) and m.group("camera") in add_key_funcs
+        return bool(m) and m.group("camera") in add_key_funcs.keys()
 
     def extract_fn(doc: dict, pic_key: str) -> tuple[dict, dict]:
         m = tweezer_pic_pattern.match(pic_key)
@@ -157,4 +158,5 @@ def get_extract_tweezers(
         return doc, extracted
 
     extract_fn.matches = matches
+    
     return extract_fn

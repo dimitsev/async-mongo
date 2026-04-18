@@ -40,14 +40,17 @@ def get_extract_roi(
         roi_image = analyzed[y0:y0+h, x0:x0+w]
         counts = float(np.sum(roi_image))
 
-        extracted = {"pictures.roi_image": roi_image, "roi_counts": counts}
-        doc.update(extracted)
+        extracted = {
+            "pictures.roi_image": roi_image,
+            "roi_counts": counts,
+        }
 
         if not keep_pictures:
             del doc[pic_key]
             del doc["pictures.background_pic"]
 
-        return doc, extracted
+        return doc|extracted, extracted
 
     extract_fn.matches = matches
+    
     return extract_fn
