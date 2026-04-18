@@ -196,17 +196,15 @@ class ProcessingService:
                     with self._lock:
                         self._progress["resolver"] += 1
 
-                pending = set()
+                resolve_tasks = []
 
                 while True:
                     doc = await loading_queue.get()
                     if doc is None:
                         break
-                    task = asyncio.create_task(resolve_and_enqueue(doc))
-                    pending.add(task)
-                    task.add_done_callback(pending.discard)
+                    resolve_tasks.append(asyncio.create_task(resolve_and_enqueue(doc)))
 
-                await asyncio.gather(*pending)
+                await asyncio.gather(*resolve_tasks)
                 await processing_queue.put(None)
 
         async def consumer():
