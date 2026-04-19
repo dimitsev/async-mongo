@@ -26,6 +26,7 @@ class ProcessingService:
         self._mongo_port = mongo_port
         self._progress = {
             "n_docs": 0, "producer": 0, "resolver": 0, "consumer": 0,
+            "cache_writer": 0, "cache_written": 0, "cache_cached": 0,
             "done_processing": False, "error": None,
         }
         self._stream_queue = asyncio.Queue()
@@ -51,6 +52,7 @@ class ProcessingService:
         with self._lock:
             self._progress = {
                 "n_docs": 0, "producer": 0, "resolver": 0, "consumer": 0,
+                "cache_writer": 0, "cache_written": 0, "cache_cached": 0,
                 "done_processing": False, "error": None,
             }
         self._stream_queue = asyncio.Queue(maxsize=stream_queue_size)
@@ -66,13 +68,26 @@ class ProcessingService:
         self._toss_keys = toss_keys or []
         self._keep_keys = keep_keys or []
         self._record_processing_time = record_processing_time
+        use_cache = (
+            extract_fn_factory == "tweezers"
+            and not extract_fn_kwargs.get("keep_pictures", False)
+        )
         self._loop.create_task(self._run(database, doc_collection, find_kwargs, n_threads))
+        bar_descriptions = {
+            "producer": "exp. shots (network)",
+            "resolver": "pictures (network)",
+            "consumer": "processing (CPU)",
+        }
+        bar_postfix_keys = {}
+        if use_cache:
+            bar_descriptions["cache_writer"] = "cache writing (network)"
+            bar_postfix_keys["cache_writer"] = {
+                "written": "cache_written",
+                "cached": "cache_cached",
+            }
         return {
-            "bar_descriptions": {
-                "producer": "exp. shots (network)",
-                "resolver": "pictures (network)",
-                "consumer": "processing (CPU)",
-            },
+            "bar_descriptions": bar_descriptions,
+            "bar_postfix_keys": bar_postfix_keys,
             "frame_header_format": "!I",
         }
 
@@ -237,10 +252,18 @@ class ProcessingService:
         tasks = [producer(), resolver(), consumer()]
 
         if use_cache:
+            def on_doc_done(had_writes: bool) -> None:
+                with self._lock:
+                    self._progress["cache_writer"] += 1
+                    if had_writes:
+                        self._progress["cache_written"] += 1
+                    else:
+                        self._progress["cache_cached"] += 1
             cache_writer = get_cache_writer(
                 loop = loop,
                 cache_queue = cache_queue,
                 cache_coll = cache_coll,
+                on_doc_done = on_doc_done,
             )
             tasks.append(cache_writer())
         

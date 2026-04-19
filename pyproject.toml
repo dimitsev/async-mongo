@@ -16,5 +16,9 @@ dependencies = [
   "setuptools",
   "pymongo",
   "tqdm",
+  "psutil",
+  "numpy",
+  "numba",
+  "scikit-image",
 ]
 

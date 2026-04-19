@@ -56,6 +56,7 @@ class MongoStreamerClient:
             tweezer_pic_include=tweezer_pic_include,
         )
         bar_descriptions = config["bar_descriptions"]
+        bar_postfix_keys = config.get("bar_postfix_keys", {})
         frame_header = struct.Struct(config["frame_header_format"])
 
         # wait for n_docs to be known
@@ -85,6 +86,11 @@ class MongoStreamerClient:
                     p = await self.rpc_client.get_progress()
                     for key, bar in bars.items():
                         bar.n = p[key]
+                        if key in bar_postfix_keys:
+                            bar.set_postfix(
+                                **{label: p[pkey] for label, pkey in bar_postfix_keys[key].items()},
+                                refresh=False,
+                            )
                         bar.refresh()
 
                     if p["error"]:
