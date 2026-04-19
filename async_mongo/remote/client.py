@@ -10,31 +10,49 @@ from tqdm.auto import tqdm
 
 class MongoStreamerClient:
 
-    def __init__(self, server_ip="10.0.0.10", rpc_port=5000, stream_port=5001,
-                 progress_interval=0.5):
-        from sipyco.pc_rpc import AsyncioClient
+    def __init__(
+        self,
+        server_ip: str = "10.0.0.10",
+        rpc_port: int = 5000,
+        stream_port: int = 5001,
+        progress_interval: float = 0.5, # in seconds
+    ):
         self.server_ip = server_ip
         self.rpc_port = rpc_port
         self.stream_port = stream_port
         self.progress_interval = progress_interval
+
+        from sipyco.pc_rpc import AsyncioClient
         self.rpc_client = AsyncioClient()
+
 
     async def __aenter__(self):
         await self.rpc_client.connect_rpc(self.server_ip, self.rpc_port, "processing")
         return self
 
+
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         await self.rpc_client.close_rpc()
 
-    async def run(self, database, doc_collection, find_kwargs=None,
-                  cache_collection="cache",
-                  extract_fn_factory="tweezers", extract_fn_kwargs=None,
-                  tweezer_pic_camera="all",
-                  tweezer_pic_exclude=None, tweezer_pic_include=None,
-                  resolver_concurrency=128,
-                  n_threads_server=None, n_threads_client=1,
-                  loading_queue_size=0, processing_queue_size=1000,
-                  stream_queue_size=500):
+
+    async def run(
+        self,
+        database,
+        doc_collection,
+        find_kwargs=None,
+        cache_collection="cache",
+        extract_fn_factory="tweezers",
+        extract_fn_kwargs=None,
+        tweezer_pic_camera="all",
+        tweezer_pic_exclude=None,
+        tweezer_pic_include=None,
+        resolver_concurrency=128,
+        n_threads_server=None,
+        n_threads_client=1,
+        loading_queue_size=0,
+        processing_queue_size=1000,
+        stream_queue_size=500,
+    ):
         # connect stream before starting so no docs are missed
         stream_reader, stream_writer = await asyncio.open_connection(
             self.server_ip, self.stream_port,
