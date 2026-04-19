@@ -34,8 +34,8 @@ async def load_local(
     process_fn: typing.Callable = None, # if provided, overrides the internally built process_fn
     ### pipeline arguments ###
     n_semaphore_resolver: int = 128,
-    n_semaphore_cache_writer: int = 128,
     n_threads_consumer: int = None,
+    n_semaphore_cache_writer: int = 128,
     show_producer_progress: bool = True,
     show_resolver_progress: bool = True,
     show_consumer_progress: bool = True,
