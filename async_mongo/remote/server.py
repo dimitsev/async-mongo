@@ -98,7 +98,7 @@ class ProcessingService:
             async with pymongo.asynchronous.mongo_client.AsyncMongoClient(
                 self._mongo_ip, self._mongo_port
             ) as mongo:
-                await self._find_and_process(
+                await self._load_local(
                     mongo, database, doc_collection,
                     find_kwargs=find_kwargs,
                     n_threads=n_threads,
@@ -111,27 +111,15 @@ class ProcessingService:
                 self._progress["done_processing"] = True
             await self._stream_queue.put(None)
 
-    async def _find_and_process(self, mongo, database, doc_collection,
-                                 find_kwargs, n_threads):
-        doc_coll = mongo[database][doc_collection]
-        count_kwargs = {k: v for k, v in find_kwargs.items() if k in ["skip", "limit", "collation", "hint"]}
-        n_docs = await doc_coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
-
-        with self._lock:
-            self._progress["n_docs"] = n_docs
-
-        if n_threads is None:
-            n_threads = psutil.cpu_count(logical=False) - 1
-
-        loading_queue = asyncio.Queue(maxsize=self._loading_queue_size)
-        processing_queue = asyncio.Queue(maxsize=self._processing_queue_size)
-        loop = self._loop
-
+    async def _load_local(self, mongo, database, doc_collection,
+                           find_kwargs, n_threads):
         extract_fn_kwargs = self._extract_fn_kwargs or {}
         use_cache = (
             self._extract_fn_factory == "tweezers"
             and not extract_fn_kwargs.get("keep_pictures", False)
         )
+
+        loop = self._loop
 
         link_resolver_kwargs = {
             "tweezer_pic_camera": self._tweezer_pic_camera,
@@ -172,6 +160,20 @@ class ProcessingService:
             link_resolver = LinkResolverDummy
 
         process_fn = get_process_fn(**process_fn_kwargs)
+
+        if n_threads is None:
+            n_threads = psutil.cpu_count(logical=False) - 1
+
+        doc_coll = mongo[database][doc_collection]
+
+        count_kwargs = {k: v for k, v in find_kwargs.items() if k in ["skip", "limit", "collation", "hint"]}
+        n_docs = await doc_coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
+
+        with self._lock:
+            self._progress["n_docs"] = n_docs
+
+        loading_queue = asyncio.Queue(maxsize=self._loading_queue_size)
+        processing_queue = asyncio.Queue(maxsize=self._processing_queue_size)
 
         async def producer():
             async with doc_coll.find(**find_kwargs) as cursor:
