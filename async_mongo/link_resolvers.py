@@ -62,7 +62,7 @@ def get_link_resolver(
     extract_kwargs_hash: str = "",
 ) -> type:
     
-    tweezer_pic_pattern = re.compile(r"^tweezer_pic_(?P<index>\d+)_(?P<camera>\w+)$")
+    tweezer_pic_pattern = re.compile(r"tweezer_pic_(?P<index>\d+)_(?P<camera>\w+)")
     tweezer_pic_camera = {cam: (tweezer_pic_camera in ["all", cam]) for cam in ["bottom", "top"]}
     tweezer_pic_excl_filtering = any([len(l) > 0 for l in tweezer_pic_exclude.values()])
     tweezer_pic_incl_filtering = any([len(l) > 0 for l in tweezer_pic_include.values()])
@@ -139,7 +139,7 @@ def get_link_resolver(
             other_pic_keys = []
             
             for k in picture_keys:
-                tweezer_pic_match = tweezer_pic_pattern.match(k)
+                tweezer_pic_match = tweezer_pic_pattern.fullmatch(k)
                 
                 if bool(tweezer_pic_match):
                     idx, cam = tweezer_pic_match.group("index", "camera")

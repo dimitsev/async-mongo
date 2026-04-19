@@ -71,7 +71,7 @@ def unpickle(doc: dict) -> dict:
 
 
 def get_process_fn(
-    extract_fn: typing.Callable = None, # closure `(doc, pic_key) -> extracted_dict` with a `.matches(key)` attribute
+    extract_fn: typing.Callable, # closure `(doc, pic_key) -> (doc, extracted)` with a `.matches(key)` attribute
     toss_keys: list[str] = [], # these keys are deleted; accepts regex
     keep_keys: list[str] = [], # **only** these keys are kept; accepts regex
     record_processing_time: bool = False,
@@ -83,24 +83,21 @@ def get_process_fn(
     extract_kwargs_hash: str = None,
 ) -> typing.Callable:
 
-    if len(keep_keys) > 0 and len(toss_keys) > 0:
-        keep_pattern = re.compile("|".join(f"(?:{r})" for r in keep_keys))
-        toss_pattern = re.compile("|".join(f"(?:{r})" for r in toss_keys))
+    toss_pattern = re.compile("|".join(f"(?:{r})" for r in toss_keys))
+    keep_pattern = re.compile("|".join(f"(?:{r})" for r in keep_keys))
+
+    if len(toss_keys) > 0 and len(keep_keys) > 0:
         def keep(key: str) -> bool:
-            return bool(keep_pattern.match(key)) and not bool(toss_pattern.match(key))
+            return bool(keep_pattern.search(key)) and not bool(toss_pattern.search(key))
     elif len(toss_keys) > 0:
-        toss_pattern = re.compile("|".join(f"(?:{r})" for r in toss_keys))
         def keep(key: str) -> bool:
-            return not bool(toss_pattern.match(key))
+            return not bool(toss_pattern.search(key))
     elif len(keep_keys) > 0:
-        keep_pattern = re.compile("|".join(f"(?:{r})" for r in keep_keys))
         def keep(key: str) -> bool:
-            return bool(keep_pattern.match(key))
+            return bool(keep_pattern.search(key))
     else:
         def keep(key: str) -> bool:
             return True
-
-    has_extract = extract_fn is not None and hasattr(extract_fn, "matches")
 
     if use_cache:
         cache_sink = get_cache_sink(
@@ -119,16 +116,15 @@ def get_process_fn(
         doc = unpickle(doc)
 
         pictures_id = doc.pop("_pictures_id", None)
+        pic_keys = [k for k in doc.keys() if extract_fn.matches(k)]
 
-        if has_extract:
-            pic_keys = [k for k in list(doc.keys()) if extract_fn.matches(k)]
-            for pic_key in pic_keys:
-                try:
-                    doc, extracted = extract_fn(doc, pic_key)
-                    if use_cache and pictures_id is not None:
-                        cache_sink(pictures_id, pic_key, extracted)
-                except Exception as e:
-                    doc.setdefault("extract_errors", {})[pic_key] = repr(e)
+        for pic_key in pic_keys:
+            try:
+                doc, extracted = extract_fn(doc, pic_key)
+                if use_cache and pictures_id is not None:
+                    cache_sink(pictures_id, pic_key, extracted)
+            except Exception as e:
+                doc.setdefault("extract_errors", {})[pic_key] = repr(e)
 
         doc = {k: v for k, v in doc.items() if keep(k)}
 
