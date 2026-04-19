@@ -55,16 +55,27 @@ def compute_extract_hashes(
     return code_hash, kwargs_hash
 
 
+class _DocDone:
+    r"""Sentinel marker pushed onto `cache_queue` after a document's pic_keys
+    have all been sunk. Lets `cache_writer` tick a per-document progress bar
+    without counting pictures."""
+    __slots__ = ("had_writes",)
+    def __init__(self, had_writes: bool):
+        self.had_writes = had_writes
+
+
 def get_cache_sink(
     loop: asyncio.AbstractEventLoop,
     cache_queue: asyncio.Queue,
     extract_code_hash: str,
     extract_kwargs_hash: str,
 ) -> typing.Callable:
-    
+
     r"""Builds a thread-safe, fire-and-forget `cache_sink(pictures_id, pic_key,
     extracted)` that packages the cache entry and schedules it onto the event
-    loop via `call_soon_threadsafe`. Consumer threads never block."""
+    loop via `call_soon_threadsafe`. Consumer threads never block.
+    The returned callable has a `doc_done(had_writes)` attribute that pushes
+    a per-document completion marker onto the same queue."""
 
     def cache_sink(pictures_id, pic_key: str, extracted: dict) -> None:
         entry = {
@@ -75,6 +86,11 @@ def get_cache_sink(
             "extracted": extracted,
         }
         loop.call_soon_threadsafe(cache_queue.put_nowait, entry)
+
+    def doc_done(had_writes: bool) -> None:
+        loop.call_soon_threadsafe(cache_queue.put_nowait, _DocDone(had_writes))
+
+    cache_sink.doc_done = doc_done
 
     return cache_sink
 
@@ -87,6 +103,7 @@ def get_cache_writer(
     batch_size: int = 100, # pictures
     batch_timeout: float = 0.5, # seconds
     on_batch_written: typing.Callable[[int], None] = None, # called with number of entries written
+    on_doc_done: typing.Callable[[bool], None] = None, # called with `had_writes` once per document
     on_finished: typing.Callable[[], None] = None,
 ) -> typing.Callable:
 
@@ -94,6 +111,7 @@ def get_cache_writer(
     `insert_many`. Flushes when `batch_size` entries have accumulated or
     `batch_timeout` seconds have elapsed since the first entry in the current
     batch. Up to `n_semaphore` writes can be in-flight concurrently.
+    `_DocDone` markers bypass the batch and trigger `on_doc_done(had_writes)`.
     Exits when `cache_queue` yields `None`."""
 
     sem = asyncio.Semaphore(n_semaphore)
@@ -117,6 +135,10 @@ def get_cache_writer(
                     entry = await cache_queue.get()
                     if entry is None: # exit condition
                         break
+                    if isinstance(entry, _DocDone): # per-doc marker, bypass batch
+                        if on_doc_done is not None:
+                            on_doc_done(entry.had_writes)
+                        continue
                     batch.append(entry)
                     deadline = loop.time() + batch_timeout
                 else: # `batch` contains items, will be written when `deadline` or `batch_size` is reached
@@ -130,6 +152,10 @@ def get_cache_writer(
                         if entry is None: # exit condition
                             flush_tasks.append(asyncio.create_task(_flush(batch)))
                             break
+                        if isinstance(entry, _DocDone): # per-doc marker, bypass batch
+                            if on_doc_done is not None:
+                                on_doc_done(entry.had_writes)
+                            continue
                         batch.append(entry)
                         if len(batch) >= batch_size: # write `batch`
                             flush_tasks.append(asyncio.create_task(_flush(batch)))

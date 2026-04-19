@@ -170,13 +170,18 @@ async def load_local(
     tasks = [producer(), resolver(), consumer()]
 
     if use_cache:
-        cache_bar = tqdm(desc="cache writing (network-limited)", position=3, leave=True, unit=" pics")
+        cache_bar = tqdm(total=n_docs, desc="cache writing (network-limited)", position=3, leave=True, unit=" docs")
+        counts = {"written": 0, "cached": 0}
+        def on_doc_done(had_writes: bool) -> None:
+            counts["written" if had_writes else "cached"] += 1
+            cache_bar.set_postfix(**counts, refresh=False)
+            cache_bar.update(1)
         cache_writer = get_cache_writer(
             loop = loop,
             cache_queue = cache_queue,
             cache_coll = cache_coll,
             n_semaphore = n_semaphore_cache_writer,
-            on_batch_written = lambda n: cache_bar.update(n),
+            on_doc_done = on_doc_done,
             on_finished = cache_bar.close,
         )
         tasks.append(cache_writer())
