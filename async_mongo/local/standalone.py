@@ -66,7 +66,6 @@ async def load_local(
         "toss_keys": toss_keys,
         "keep_keys": keep_keys,
         "record_processing_time": record_processing_time,
-        "use_cache": use_cache,
     }
 
     if use_cache:

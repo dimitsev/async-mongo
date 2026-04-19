@@ -13,7 +13,7 @@ import pymongo.asynchronous.mongo_client
 from ..extract_fns import EXTRACT_FN_FACTORIES
 from ..link_resolvers import get_link_resolver
 from ..process_fns import get_process_fn
-from ..cache import compute_extract_hashes, get_cache_writer
+from ..cache import compute_extract_hashes, get_cache_sink, get_cache_writer
 
 FRAME_HEADER = struct.Struct("!I")
 
@@ -145,7 +145,6 @@ class ProcessingService:
             "toss_keys": self._toss_keys,
             "keep_keys": self._keep_keys,
             "record_processing_time": self._record_processing_time,
-            "use_cache": use_cache,
         }
 
         if use_cache:
@@ -159,10 +158,12 @@ class ProcessingService:
             link_resolver_kwargs["extract_code_hash"] = extract_code_hash
             link_resolver_kwargs["extract_kwargs_hash"] = extract_kwargs_hash
 
-            process_fn_kwargs["loop"] = loop
-            process_fn_kwargs["cache_queue"] = cache_queue
-            process_fn_kwargs["extract_code_hash"] = extract_code_hash
-            process_fn_kwargs["extract_kwargs_hash"] = extract_kwargs_hash
+            process_fn_kwargs["cache_sink"] = get_cache_sink(
+                loop=loop,
+                cache_queue=cache_queue,
+                extract_code_hash=extract_code_hash,
+                extract_kwargs_hash=extract_kwargs_hash,
+            )
 
         if self._extract_fn_factory != "dummy":
             link_resolver = get_link_resolver(**link_resolver_kwargs)
