@@ -7,7 +7,7 @@ import psutil
 import pymongo.asynchronous.mongo_client
 from tqdm.auto import tqdm
 
-from ..cache import compute_extract_hashes, get_cache_writer
+from ..cache import compute_extract_hashes, get_cache_sink, get_cache_writer
 from ..extract_fns import EXTRACT_FN_FACTORIES
 from ..link_resolvers import get_link_resolver, normalize_link_resolver
 from ..process_fns import get_process_fn
@@ -80,10 +80,12 @@ async def load_local(
         link_resolver_kwargs["extract_code_hash"] = extract_code_hash
         link_resolver_kwargs["extract_kwargs_hash"] = extract_kwargs_hash
 
-        process_fn_kwargs["loop"] = loop
-        process_fn_kwargs["cache_queue"] = cache_queue
-        process_fn_kwargs["extract_code_hash"] = extract_code_hash
-        process_fn_kwargs["extract_kwargs_hash"] = extract_kwargs_hash
+        process_fn_kwargs["cache_sink"] = get_cache_sink(
+            loop = loop,
+            cache_queue = cache_queue,
+            extract_code_hash = extract_code_hash,
+            extract_kwargs_hash = extract_kwargs_hash,
+        )
 
     if link_resolver is None:
         link_resolver = get_link_resolver(**link_resolver_kwargs)

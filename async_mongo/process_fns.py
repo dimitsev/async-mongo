@@ -4,8 +4,6 @@ import re
 import time
 import asyncio
 
-from .cache import get_cache_sink
-
 
 def visualize_nested_dict(
     d: dict,
@@ -76,11 +74,7 @@ def get_process_fn(
     keep_keys: list[str] = [], # **only** these keys are kept; accepts regex
     record_processing_time: bool = False,
     ### CACHE-RELATED ARGUMENTS ###
-    use_cache: bool = False,
-    loop: asyncio.AbstractEventLoop = None,
-    cache_queue: asyncio.Queue = None,
-    extract_code_hash: str = None,
-    extract_kwargs_hash: str = None,
+    cache_sink: typing.Callable = None,
 ) -> typing.Callable:
 
     toss_pattern = re.compile("|".join(f"(?:{r})" for r in toss_keys))
@@ -99,15 +93,7 @@ def get_process_fn(
         def keep(key: str) -> bool:
             return True
 
-    if use_cache:
-        cache_sink = get_cache_sink(
-            loop = loop,
-            cache_queue = cache_queue,
-            extract_code_hash = extract_code_hash,
-            extract_kwargs_hash = extract_kwargs_hash,
-        )
-
-    def _process(doc: dict) -> dict:
+    def process_fn(doc: dict) -> dict:
 
         if record_processing_time:
             t0 = time.time()
@@ -116,12 +102,17 @@ def get_process_fn(
         doc = unpickle(doc)
 
         pictures_id = doc.pop("_pictures_id", None)
-        pic_keys = [k for k in doc.keys() if extract_fn.matches(k)]
 
-        for pic_key in pic_keys:
+        pic_keys = {}
+        for k in doc.keys():
+            matches, match_kwargs = extract_fn.matches(k)
+            if matches:
+                pic_keys[k] = match_kwargs
+
+        for pic_key, match_kwargs in pic_keys.items():
             try:
-                doc, extracted = extract_fn(doc, pic_key)
-                if use_cache and pictures_id is not None:
+                doc, extracted = extract_fn(doc, pic_key, **match_kwargs)
+                if cache_sink is not None and pictures_id is not None:
                     cache_sink(pictures_id, pic_key, extracted)
             except Exception as e:
                 doc.setdefault("extract_errors", {})[pic_key] = repr(e)
@@ -133,4 +124,4 @@ def get_process_fn(
 
         return doc
 
-    return _process
+    return process_fn

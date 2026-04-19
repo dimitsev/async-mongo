@@ -26,12 +26,14 @@ def get_extract_roi(
     else:
         raise ValueError(f"unknown imaging_type: {imaging_type}")
 
-    mot_pic_pattern = re.compile(r"^pictures\.mot_pic$")
+    mot_pic_pattern = re.compile(r"pictures\.mot_pic")
 
-    def matches(key: str) -> bool:
-        return bool(mot_pic_pattern.match(key))
+    def matches(key: str) -> tuple[bool, dict]:
+        return bool(mot_pic_pattern.fullmatch(key)), {}
 
     def extract_fn(doc: dict, pic_key: str) -> tuple[dict, dict]:
+
+        r"""Requires `match(pic_key)[0] == True`."""
 
         mot = doc[pic_key].astype(np.float64)
         bkg = doc["pictures.background_pic"].astype(np.float64)
@@ -52,5 +54,5 @@ def get_extract_roi(
         return doc|extracted, extracted
 
     extract_fn.matches = matches
-    
+
     return extract_fn

@@ -1,11 +1,14 @@
 import typing
 
 
-def get_extract_dummy(*args, **kwargs) -> typing.Callable:
+def get_extract_dummy() -> typing.Callable:
 
-    def extract_fn(doc: dict, *_args, **_kwargs) -> tuple[dict, dict]:
+    def matches(key: str) -> tuple[bool, dict]:
+        return False, {}
+
+    def extract_fn(doc: dict, pic_key: str) -> tuple[dict, dict]:
         return doc, {}
 
-    extract_fn.matches = lambda key: False
+    extract_fn.matches = matches
 
     return extract_fn

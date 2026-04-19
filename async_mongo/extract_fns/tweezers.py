@@ -104,7 +104,7 @@ def get_extract_tweezers(
     rois = {k: v.astype(np.int64) for k, v in rois.items() if v is not None}
 
     if isinstance(background_value, dict):
-        bkg_val = {k: np.float64(v) for k, v in background_value.items()}
+        bkg_val = {k: np.float64(background_value[k]) for k in rois.keys()}
     else:
         bkg_val = {k: np.float64(background_value) for k in rois.keys()}
 
@@ -127,28 +127,32 @@ def get_extract_tweezers(
             fn = _add_keys_sums_only
         add_key_funcs[cam] = functools.partial(fn, rois_arr=rois_arr, bkg_val=bkg_val[cam])
 
-    tweezer_pic_pattern = re.compile(r"^pictures\.tweezer_pic(?P<suffix>_\d+_(?P<camera>\w+))$")
+    tweezer_pic_pattern = re.compile(r"pictures\.tweezer_pic(?P<suffix>_\d+_(?P<camera>\w+))")
 
-    def matches(key: str) -> bool:
-        m = tweezer_pic_pattern.match(key)
-        return bool(m) and m.group("camera") in add_key_funcs.keys()
+    def matches(key: str) -> tuple[bool, dict]:
+        m = tweezer_pic_pattern.fullmatch(key)
+        if bool(m) and m.group("camera") in add_key_funcs.keys():
+            return True, m.groupdict()
+        else:
+            return False, {}
 
-    def extract_fn(doc: dict, pic_key: str) -> tuple[dict, dict]:
-        m = tweezer_pic_pattern.match(pic_key)
-        suffix, cam = m.group("suffix", "camera")
+    def extract_fn(doc: dict, pic_key: str, *, suffix: str, camera: str) -> tuple[dict, dict]:
+
+        r"""Requires `match(pic_key)[0] == True`.
+        Keyword arguments (after `*`) are supplied by `**match(pic_key)[1]`."""
 
         image = doc[pic_key].astype(np.float64)
 
-        if cam in bkg_img:
-            image = image - bkg_img[cam]
+        if camera in bkg_img:
+            image = image - bkg_img[camera]
 
         if deconvolve_psf:
-            image = skimage.restoration.richardson_lucy(image, psf[cam], num_iter=10, clip=False)
+            image = skimage.restoration.richardson_lucy(image, psf[camera], num_iter=10, clip=False)
 
         if image.dtype != np.float64:
             image = image.astype(np.float64)
 
-        doc, extracted = add_key_funcs[cam](doc, image, suffix)
+        doc, extracted = add_key_funcs[camera](doc, image, suffix)
 
         if keep_pictures:
             doc[pic_key.removeprefix("pictures.")] = doc.pop(pic_key)
@@ -158,5 +162,5 @@ def get_extract_tweezers(
         return doc, extracted
 
     extract_fn.matches = matches
-    
+
     return extract_fn
