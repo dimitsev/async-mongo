@@ -22,3 +22,7 @@ dependencies = [
   "scikit-image",
 ]
 
+[project.optional-dependencies]
+# sipyco github mirror (outdated): https://github.com/m-labs/sipyco.git
+remote = ["sipyco @ git+https://git.m-labs.hk/M-Labs/sipyco.git"]
+

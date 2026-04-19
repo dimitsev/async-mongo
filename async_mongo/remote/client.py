@@ -5,7 +5,6 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 
-from sipyco.pc_rpc import AsyncioClient
 from tqdm.auto import tqdm
 
 
@@ -13,6 +12,7 @@ class MongoStreamerClient:
 
     def __init__(self, server_ip="10.0.0.10", rpc_port=5000, stream_port=5001,
                  progress_interval=0.5):
+        from sipyco.pc_rpc import AsyncioClient
         self.server_ip = server_ip
         self.rpc_port = rpc_port
         self.stream_port = stream_port
