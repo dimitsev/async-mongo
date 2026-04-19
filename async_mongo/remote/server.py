@@ -235,12 +235,15 @@ class ProcessingService:
                     await cache_queue.put(None)
 
         tasks = [producer(), resolver(), consumer()]
+
         if use_cache:
-            tasks.append(get_cache_writer(
-                loop=loop,
-                cache_queue=cache_queue,
-                cache_coll=cache_coll,
-            )())
+            cache_writer = get_cache_writer(
+                loop = loop,
+                cache_queue = cache_queue,
+                cache_coll = cache_coll,
+            )
+            tasks.append(cache_writer())
+        
         await asyncio.gather(*tasks)
 
 
