@@ -23,6 +23,7 @@ class MongoStreamerClient:
         self.progress_interval = progress_interval
 
         from sipyco.pc_rpc import AsyncioClient
+
         self.rpc_client = AsyncioClient()
 
 
@@ -40,7 +41,7 @@ class MongoStreamerClient:
         database,
         doc_collection,
         find_kwargs=None,
-        cache_collection="cache",
+        cache_collection="extract_cache",
         extract_fn_factory="tweezers",
         extract_fn_kwargs=None,
         tweezer_pic_camera="all",
@@ -162,7 +163,7 @@ class MongoStreamerClient:
 async def load_remote(
     database: str,
     doc_collection: str,
-    cache_collection: str = "cache",
+    cache_collection: str = "extract_cache",
     extract_fn_factory: str = "tweezers",
     extract_fn_kwargs: dict = {},
     ### get_link_resolver arguments ###

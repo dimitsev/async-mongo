@@ -17,7 +17,7 @@ async def load_local(
     mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient,
     database: str,
     doc_collection: str,
-    cache_collection: str = "cache",
+    cache_collection: str = "extract_cache",
     ### extract_fn arguments ###
     extract_fn_factory: typing.Callable | typing.Literal["dummy", "roi", "tweezers"] = "tweezers", # see `EXTRACT_FN_FACTORIES.keys()`
     extract_fn_kwargs: dict = {},

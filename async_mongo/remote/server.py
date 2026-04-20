@@ -38,7 +38,7 @@ class ProcessingService:
               processing_queue_size: int = 1000,
               stream_queue_size: int = 500,
               resolver_concurrency: int = 128,
-              cache_collection: str = "cache",
+              cache_collection: str = "extract_cache",
               extract_fn_factory: str = "tweezers",
               extract_fn_kwargs: dict = None,
               tweezer_pic_camera: str = "all",
