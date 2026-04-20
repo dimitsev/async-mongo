@@ -73,20 +73,16 @@ def get_process_fn(
     cache_sink: typing.Callable = None,
 ) -> typing.Callable:
 
-    toss_keys = opt.toss_keys
-    keep_keys = opt.keep_keys
-    record_processing_time = opt.record_processing_time
+    toss_pattern = re.compile("|".join(f"(?:{r})" for r in opt.toss_keys))
+    keep_pattern = re.compile("|".join(f"(?:{r})" for r in opt.keep_keys))
 
-    toss_pattern = re.compile("|".join(f"(?:{r})" for r in toss_keys))
-    keep_pattern = re.compile("|".join(f"(?:{r})" for r in keep_keys))
-
-    if len(toss_keys) > 0 and len(keep_keys) > 0:
+    if len(opt.toss_keys) > 0 and len(opt.keep_keys) > 0:
         def keep(key: str) -> bool:
             return bool(keep_pattern.search(key)) and not bool(toss_pattern.search(key))
-    elif len(toss_keys) > 0:
+    elif len(opt.toss_keys) > 0:
         def keep(key: str) -> bool:
             return not bool(toss_pattern.search(key))
-    elif len(keep_keys) > 0:
+    elif len(opt.keep_keys) > 0:
         def keep(key: str) -> bool:
             return bool(keep_pattern.search(key))
     else:
@@ -95,7 +91,7 @@ def get_process_fn(
 
     def process_fn(doc: dict) -> dict:
 
-        if record_processing_time:
+        if opt.record_processing_time:
             t0 = time.time()
 
         doc = flatten_dict(doc)
@@ -124,7 +120,7 @@ def get_process_fn(
 
         doc = {k: v for k, v in doc.items() if keep(k)}
 
-        if record_processing_time:
+        if opt.record_processing_time:
             doc["processing_time"] = time.time() - t0
 
         return doc

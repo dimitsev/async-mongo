@@ -27,17 +27,18 @@ async def find_and_process(
 
     opt.use_cache = opt.extract_fn_factory == "tweezers" and not extract_fn_kwargs.get("keep_pictures", False)
 
-    if callable(opt.extract_fn_factory):
-        extract_fn_factory = opt.extract_fn_factory
-    else:
-        extract_fn_factory = EXTRACT_FN_FACTORIES[opt.extract_fn_factory]
+    if not callable(opt.extract_fn_factory):
+        opt.extract_fn_factory = EXTRACT_FN_FACTORIES[opt.extract_fn_factory]
+
+    if opt.n_threads_consumer is None:
+        opt.n_threads_consumer = psutil.cpu_count(logical=False) - 1
 
     loop = asyncio.get_running_loop()
 
     cache_sink = None
     if opt.use_cache:
         opt.extract_code_hash, opt.extract_kwargs_hash = compute_extract_hashes(
-            extract_fn_factory = extract_fn_factory,
+            extract_fn_factory = opt.extract_fn_factory,
             extract_fn_kwargs = extract_fn_kwargs,
         )
         cache_coll = mongo[opt.database][opt.cache_collection]
@@ -51,17 +52,12 @@ async def find_and_process(
 
     if opt.process_fn is None:
         process_fn = get_process_fn(
-            extract_fn = extract_fn_factory(**extract_fn_kwargs),
+            extract_fn = opt.extract_fn_factory(**extract_fn_kwargs),
             opt = opt,
             cache_sink = cache_sink,
         )
     else:
         process_fn = opt.process_fn
-
-    if opt.n_threads_consumer is None:
-        n_threads_consumer = psutil.cpu_count(logical=False) - 1
-    else:
-        n_threads_consumer = opt.n_threads_consumer
 
     doc_coll = mongo[opt.database][opt.doc_collection]
 
@@ -114,7 +110,7 @@ async def find_and_process(
                     return result
 
                 futures = []
-                with ThreadPoolExecutor(max_workers=n_threads_consumer) as executor:
+                with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
                     while True:
                         doc = await processing_queue.get()
                         if doc is None:

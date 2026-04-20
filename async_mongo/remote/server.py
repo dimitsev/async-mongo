@@ -140,12 +140,16 @@ class ProcessingService:
 
         loop = self._loop
 
-        extract_fn_factory = EXTRACT_FN_FACTORIES[opt.extract_fn_factory]
+        if not callable(opt.extract_fn_factory):
+            opt.extract_fn_factory = EXTRACT_FN_FACTORIES[opt.extract_fn_factory]
+
+        if opt.n_threads_server is None:
+            opt.n_threads_server = psutil.cpu_count(logical=False) - 1
 
         cache_sink = None
         if opt.use_cache:
             opt.extract_code_hash, opt.extract_kwargs_hash = compute_extract_hashes(
-                extract_fn_factory = extract_fn_factory,
+                extract_fn_factory = opt.extract_fn_factory,
                 extract_fn_kwargs = extract_fn_kwargs,
             )
             cache_coll = mongo[opt.database][opt.cache_collection]
@@ -155,15 +159,10 @@ class ProcessingService:
         link_resolver = get_link_resolver(opt)
 
         process_fn = get_process_fn(
-            extract_fn = extract_fn_factory(**extract_fn_kwargs),
+            extract_fn = opt.extract_fn_factory(**extract_fn_kwargs),
             opt = opt,
             cache_sink = cache_sink,
         )
-
-        if opt.n_threads_server is None:
-            n_threads_server = psutil.cpu_count(logical=False) - 1
-        else:
-            n_threads_server = opt.n_threads_server
 
         doc_coll = mongo[opt.database][opt.doc_collection]
 
@@ -208,7 +207,7 @@ class ProcessingService:
 
         async def consumer():
             try:
-                with ThreadPoolExecutor(max_workers=n_threads_server) as executor:
+                with ThreadPoolExecutor(max_workers=opt.n_threads_server) as executor:
                     futures = []
                     while True:
                         doc = await processing_queue.get()

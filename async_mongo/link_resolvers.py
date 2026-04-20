@@ -55,14 +55,9 @@ def get_link_resolver(opt) -> type:
     `use_cache`, `extract_code_hash` and `extract_kwargs_hash` off `opt`."""
 
     tweezer_pic_pattern = re.compile(r"tweezer_pic_(?P<index>\d+)_(?P<camera>\w+)")
-    tweezer_pic_exclude = opt.tweezer_pic_exclude or {"bottom": [], "top": []}
-    tweezer_pic_include = opt.tweezer_pic_include or {"bottom": [], "top": []}
     tweezer_pic_camera = {cam: (opt.tweezer_pic_camera in ["all", cam]) for cam in ["bottom", "top"]}
-    tweezer_pic_excl_filtering = any([len(l) > 0 for l in tweezer_pic_exclude.values()])
-    tweezer_pic_incl_filtering = any([len(l) > 0 for l in tweezer_pic_include.values()])
-    use_cache = opt.use_cache
-    extract_code_hash = opt.extract_code_hash
-    extract_kwargs_hash = opt.extract_kwargs_hash
+    tweezer_pic_excl_filtering = any(len(l) > 0 for l in opt.tweezer_pic_exclude.values())
+    tweezer_pic_incl_filtering = any(len(l) > 0 for l in opt.tweezer_pic_include.values())
 
     class LinkResolver:
 
@@ -93,7 +88,7 @@ def get_link_resolver(opt) -> type:
             # preserve the pictures ObjectId for cache writers downstream
             doc["_pictures_id"] = doc["pictures"]
 
-            if use_cache and len(tweezer_pic_keys) > 0:
+            if opt.use_cache and len(tweezer_pic_keys) > 0:
                 doc, cache_misses = await self.apply_cache(doc, tweezer_pic_keys)
                 fetch_keys = cache_misses + other_pic_keys
             else:
@@ -139,10 +134,10 @@ def get_link_resolver(opt) -> type:
                 if bool(tweezer_pic_match):
                     idx, cam = tweezer_pic_match.group("index", "camera")
                     if tweezer_pic_excl_filtering:
-                        if int(idx) in tweezer_pic_exclude[cam]:
+                        if int(idx) in opt.tweezer_pic_exclude[cam]:
                             continue
                     if tweezer_pic_incl_filtering:
-                        if int(idx) not in tweezer_pic_include[cam]:
+                        if int(idx) not in opt.tweezer_pic_include[cam]:
                             continue
                     if tweezer_pic_camera[cam]:
                         tweezer_pic_keys.append(k)
@@ -162,8 +157,8 @@ def get_link_resolver(opt) -> type:
                 filter = {
                     "pictures_id": doc["_pictures_id"],
                     "picture_key": {"$in": tweezer_pic_keys},
-                    "extract_code_hash": extract_code_hash,
-                    "extract_kwargs_hash": extract_kwargs_hash,
+                    "extract_code_hash": opt.extract_code_hash,
+                    "extract_kwargs_hash": opt.extract_kwargs_hash,
                 },
                 projection = {"_id": False, "picture_key": True, "extracted": True},
             ).to_list()

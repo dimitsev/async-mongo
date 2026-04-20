@@ -76,15 +76,12 @@ def get_cache_sink(
     The returned callable has a `doc_done(had_writes)` attribute that pushes
     a per-document completion marker onto the same queue."""
 
-    extract_code_hash = opt.extract_code_hash
-    extract_kwargs_hash = opt.extract_kwargs_hash
-
     def cache_sink(pictures_id, pic_key: str, extracted: dict) -> None:
         entry = {
             "pictures_id": pictures_id,
             "picture_key": pic_key.removeprefix("pictures."),
-            "extract_code_hash": extract_code_hash,
-            "extract_kwargs_hash": extract_kwargs_hash,
+            "extract_code_hash": opt.extract_code_hash,
+            "extract_kwargs_hash": opt.extract_kwargs_hash,
             "extracted": extracted,
         }
         loop.call_soon_threadsafe(cache_queue.put_nowait, entry)
