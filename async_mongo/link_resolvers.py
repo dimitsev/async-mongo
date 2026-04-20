@@ -50,36 +50,31 @@ def normalize_link_resolver(
     raise TypeError(f"link_resolver must be 'dummy', a callable, or a type, got {type(link_resolver)}")
 
 
-def get_link_resolver(
-    ### PROJECTION-RELATED ARGUMENTS ###
-    tweezer_pic_camera: typing.Literal["all", "bottom", "top"] = "all", # **only** pictures from these cameras leave the Mongo server
-    tweezer_pic_exclude: dict[str, list[int]] = {"bottom": [], "top": []}, # these pictures never leave the Mongo server
-    tweezer_pic_include: dict[str, list[int]] = {"bottom": [], "top": []}, # **only** these pictures leave the Mongo server (default does not filter)
-    # (You can give numbers that don't exist in the database; they have no effect.)
-    ### CACHE-RELATED ARGUMENTS ###
-    use_cache: bool = False,
-    extract_code_hash: str = "",
-    extract_kwargs_hash: str = "",
-) -> type:
-    
+def get_link_resolver(opt) -> type:
+    r"""Reads `tweezer_pic_camera`, `tweezer_pic_exclude`, `tweezer_pic_include`,
+    `use_cache`, `extract_code_hash` and `extract_kwargs_hash` off `opt`."""
+
     tweezer_pic_pattern = re.compile(r"tweezer_pic_(?P<index>\d+)_(?P<camera>\w+)")
-    tweezer_pic_camera = {cam: (tweezer_pic_camera in ["all", cam]) for cam in ["bottom", "top"]}
+    tweezer_pic_exclude = opt.tweezer_pic_exclude or {"bottom": [], "top": []}
+    tweezer_pic_include = opt.tweezer_pic_include or {"bottom": [], "top": []}
+    tweezer_pic_camera = {cam: (opt.tweezer_pic_camera in ["all", cam]) for cam in ["bottom", "top"]}
     tweezer_pic_excl_filtering = any([len(l) > 0 for l in tweezer_pic_exclude.values()])
     tweezer_pic_incl_filtering = any([len(l) > 0 for l in tweezer_pic_include.values()])
-    
+    use_cache = opt.use_cache
+    extract_code_hash = opt.extract_code_hash
+    extract_kwargs_hash = opt.extract_kwargs_hash
+
     class LinkResolver:
-        
+
         def __init__(
             self,
             mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient, # is handled externally; no need to close
-            database: str,
-            doc_collection: str,
-            cache_collection: str,
+            opt,
         ):
             # instantiate mongo objects here; no need to clean them up
-            self.pictures_coll = mongo[database][doc_collection]
-            self.cache_coll = mongo[database][cache_collection]
-            # self.agridfs = gridfs.AsyncGridFS(mongo[database])
+            self.pictures_coll = mongo[opt.database][opt.doc_collection]
+            self.cache_coll = mongo[opt.database][opt.cache_collection]
+            # self.agridfs = gridfs.AsyncGridFS(mongo[opt.database])
         
         
         async def __aenter__(self):

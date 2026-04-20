@@ -69,12 +69,13 @@ def unpickle(doc: dict) -> dict:
 
 def get_process_fn(
     extract_fn: typing.Callable, # closure `(doc, pic_key) -> (doc, extracted)` with a `.matches(key)` attribute
-    toss_keys: list[str] = [], # these keys are deleted; accepts regex
-    keep_keys: list[str] = [], # **only** these keys are kept; accepts regex
-    record_processing_time: bool = False,
-    ### CACHE-RELATED ARGUMENTS ###
+    opt, # reads `toss_keys`, `keep_keys` and `record_processing_time` off `opt`
     cache_sink: typing.Callable = None,
 ) -> typing.Callable:
+
+    toss_keys = opt.toss_keys
+    keep_keys = opt.keep_keys
+    record_processing_time = opt.record_processing_time
 
     toss_pattern = re.compile("|".join(f"(?:{r})" for r in toss_keys))
     keep_pattern = re.compile("|".join(f"(?:{r})" for r in keep_keys))

@@ -25,7 +25,7 @@ async def find_and_process(
     if opt is None:
         opt = LoadLocalOptions()
 
-    use_cache = opt.extract_fn_factory == "tweezers" and not extract_fn_kwargs.get("keep_pictures", False)
+    opt.use_cache = opt.extract_fn_factory == "tweezers" and not extract_fn_kwargs.get("keep_pictures", False)
 
     if callable(opt.extract_fn_factory):
         extract_fn_factory = opt.extract_fn_factory
@@ -34,45 +34,27 @@ async def find_and_process(
 
     loop = asyncio.get_running_loop()
 
-    link_resolver_kwargs = {
-        "tweezer_pic_camera": opt.tweezer_pic_camera,
-        "tweezer_pic_exclude": opt.tweezer_pic_exclude,
-        "tweezer_pic_include": opt.tweezer_pic_include,
-        "use_cache": use_cache,
-    }
-
-    process_fn_kwargs = {
-        "extract_fn": extract_fn_factory(**extract_fn_kwargs),
-        "toss_keys": opt.toss_keys,
-        "keep_keys": opt.keep_keys,
-        "record_processing_time": opt.record_processing_time,
-    }
-
-    if use_cache:
-        extract_code_hash, extract_kwargs_hash = compute_extract_hashes(
+    cache_sink = None
+    if opt.use_cache:
+        opt.extract_code_hash, opt.extract_kwargs_hash = compute_extract_hashes(
             extract_fn_factory = extract_fn_factory,
             extract_fn_kwargs = extract_fn_kwargs,
         )
         cache_coll = mongo[opt.database][opt.cache_collection]
         cache_queue = asyncio.Queue()
-
-        link_resolver_kwargs["extract_code_hash"] = extract_code_hash
-        link_resolver_kwargs["extract_kwargs_hash"] = extract_kwargs_hash
-
-        process_fn_kwargs["cache_sink"] = get_cache_sink(
-            loop = loop,
-            cache_queue = cache_queue,
-            extract_code_hash = extract_code_hash,
-            extract_kwargs_hash = extract_kwargs_hash,
-        )
+        cache_sink = get_cache_sink(loop=loop, cache_queue=cache_queue, opt=opt)
 
     if opt.link_resolver is None:
-        link_resolver = get_link_resolver(**link_resolver_kwargs)
+        link_resolver = get_link_resolver(opt)
     else: # user override
         link_resolver = normalize_link_resolver(opt.link_resolver)
 
     if opt.process_fn is None:
-        process_fn = get_process_fn(**process_fn_kwargs)
+        process_fn = get_process_fn(
+            extract_fn = extract_fn_factory(**extract_fn_kwargs),
+            opt = opt,
+            cache_sink = cache_sink,
+        )
     else:
         process_fn = opt.process_fn
 
@@ -101,12 +83,7 @@ async def find_and_process(
         sem = asyncio.Semaphore(opt.n_semaphore_resolver)
 
         with tqdm(total=n_docs, desc="pictures (network-limited)", position=1, leave=True, disable=not opt.show_resolver_progress) as bar:
-            async with link_resolver(
-                mongo = mongo,
-                database = opt.database,
-                doc_collection = opt.doc_collection,
-                cache_collection = opt.cache_collection,
-            ) as resolve:
+            async with link_resolver(mongo=mongo, opt=opt) as resolve:
 
                 async def resolve_and_enqueue(doc):
                     async with sem:
@@ -147,12 +124,12 @@ async def find_and_process(
 
             return results
         finally:
-            if use_cache:
+            if opt.use_cache:
                 await cache_queue.put(None)
 
     tasks = [producer(), resolver(), consumer()]
 
-    if use_cache:
+    if opt.use_cache:
         cache_bar = tqdm(total=n_docs, desc="cache writing (network-limited)", position=3, leave=True, unit=" docs")
         counts = {"written": 0, "cached": 0}
         def on_doc_done(had_writes: bool) -> None:
@@ -163,7 +140,7 @@ async def find_and_process(
             loop = loop,
             cache_queue = cache_queue,
             cache_coll = cache_coll,
-            n_semaphore = opt.n_semaphore_cache_writer,
+            opt = opt,
             on_doc_done = on_doc_done,
             on_finished = cache_bar.close,
         )

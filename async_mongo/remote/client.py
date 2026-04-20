@@ -59,6 +59,7 @@ class MongoStreamerClient:
             keep_keys = opt.keep_keys,
             record_processing_time = opt.record_processing_time,
             n_semaphore_resolver = opt.n_semaphore_resolver,
+            n_semaphore_cache_writer = opt.n_semaphore_cache_writer,
             n_threads_server = opt.n_threads_server,
             loading_queue_size = opt.loading_queue_size,
             processing_queue_size = opt.processing_queue_size,

@@ -67,8 +67,7 @@ class _DocDone:
 def get_cache_sink(
     loop: asyncio.AbstractEventLoop,
     cache_queue: asyncio.Queue,
-    extract_code_hash: str,
-    extract_kwargs_hash: str,
+    opt, # reads `extract_code_hash` and `extract_kwargs_hash` off `opt`
 ) -> typing.Callable:
 
     r"""Builds a thread-safe, fire-and-forget `cache_sink(pictures_id, pic_key,
@@ -76,6 +75,9 @@ def get_cache_sink(
     loop via `call_soon_threadsafe`. Consumer threads never block.
     The returned callable has a `doc_done(had_writes)` attribute that pushes
     a per-document completion marker onto the same queue."""
+
+    extract_code_hash = opt.extract_code_hash
+    extract_kwargs_hash = opt.extract_kwargs_hash
 
     def cache_sink(pictures_id, pic_key: str, extracted: dict) -> None:
         entry = {
@@ -99,7 +101,7 @@ def get_cache_writer(
     loop: asyncio.AbstractEventLoop,
     cache_queue: asyncio.Queue,
     cache_coll: pymongo.asynchronous.collection.AsyncCollection,
-    n_semaphore: int = 128,
+    opt, # reads `n_semaphore_cache_writer` off `opt`
     batch_size: int = 100, # pictures
     batch_timeout: float = 0.5, # seconds
     on_batch_written: typing.Callable[[int], None] = None, # called with number of entries written
@@ -110,11 +112,11 @@ def get_cache_writer(
     r"""Drains `cache_queue` and writes batches to `cache_coll` via
     `insert_many`. Flushes when `batch_size` entries have accumulated or
     `batch_timeout` seconds have elapsed since the first entry in the current
-    batch. Up to `n_semaphore` writes can be in-flight concurrently.
-    `_DocDone` markers bypass the batch and trigger `on_doc_done(had_writes)`.
-    Exits when `cache_queue` yields `None`."""
+    batch. Up to `opt.n_semaphore_cache_writer` writes can be in-flight
+    concurrently. `_DocDone` markers bypass the batch and trigger
+    `on_doc_done(had_writes)`. Exits when `cache_queue` yields `None`."""
 
-    sem = asyncio.Semaphore(n_semaphore)
+    sem = asyncio.Semaphore(opt.n_semaphore_cache_writer)
 
     if on_batch_written is None:
         async def _flush(batch: list[dict]):
