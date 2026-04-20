@@ -10,6 +10,7 @@ class LoadRemoteOptions:
 
         opts = LoadRemoteOptions(
             server_ip = "10.0.0.10",
+            host = "10.0.0.11",
             cache_collection = "my_cache",
         )
         opts.n_threads_client = 4
@@ -17,16 +18,17 @@ class LoadRemoteOptions:
     Pass to `load_remote`:
 
         results = await load_remote(
-            database = "mydb", doc_collection = "mycoll",
             opt = opts,
+            extract_fn_kwargs = {...},
+            find_kwargs = {"filter": {...}, "limit": 100},
         )
 
     Or use the lower-level `MongoStreamerClient`:
 
         async with MongoStreamerClient(opt=opts) as client:
             results = await client.run(
-                database = "mydb", doc_collection = "mycoll",
-                opt = opts,
+                extract_fn_kwargs = {...},
+                find_kwargs = {...},
             )
 
     The bad news: Jupyter's autoreload-magic does not apply
@@ -39,9 +41,15 @@ class LoadRemoteOptions:
     #######################
 
 
+    ### mongo (forwarded via RPC to the server so it connects to the right DB) ###
+    host: str = "10.0.0.11"
+    port: int = 27017
+    database: str = "m1_experiment_v2"
+    doc_collection: str = "experiment_data"
+    cache_collection: str = "extract_cache"
+
     ### extract_fn arguments ###
     extract_fn_factory: typing.Literal["dummy", "roi", "tweezers"] = "tweezers"
-    extract_fn_kwargs: dict = field(default_factory=dict)
 
     ### get_link_resolver arguments ###
     tweezer_pic_camera: typing.Literal["all", "bottom", "top"] = "all"
@@ -53,10 +61,7 @@ class LoadRemoteOptions:
     keep_keys: list[str] = field(default_factory=list)
     record_processing_time: bool = False
 
-    ### mongo ###
-    cache_collection: str = "extract_cache"
-
-    ### server-side pipeline arguments (sent via RPC to the server) ###
+    ### server-side pipeline arguments (forwarded via RPC to the server) ###
     n_semaphore_resolver: int = 128
     n_threads_server: int | None = None # defaults on the server to `psutil.cpu_count(logical=False) - 1`
     loading_queue_size: int = 0
@@ -66,14 +71,11 @@ class LoadRemoteOptions:
     ### client-side pipeline arguments ###
     n_threads_client: int = 1
 
-    ### connection arguments ###
+    ### NAS server connection arguments ###
     server_ip: str = "10.0.0.10"
     rpc_port: int = 5000
     stream_port: int = 5001
     progress_interval: float = 0.5 # in seconds
-
-    ### additional pymongo `find` kwargs (e.g. filter, sort, projection, skip, limit) ###
-    find_kwargs: dict = field(default_factory=dict)
 
 
     ###############

@@ -7,20 +7,15 @@ from contextlib import ExitStack
 
 from tqdm.auto import tqdm
 
+from .options import LoadRemoteOptions
+
 
 class MongoStreamerClient:
 
-    def __init__(
-        self,
-        server_ip: str = "10.0.0.10",
-        rpc_port: int = 5000,
-        stream_port: int = 5001,
-        progress_interval: float = 0.5, # in seconds
-    ):
-        self.server_ip = server_ip
-        self.rpc_port = rpc_port
-        self.stream_port = stream_port
-        self.progress_interval = progress_interval
+    def __init__(self, opt: LoadRemoteOptions = None):
+        if opt is None:
+            opt = LoadRemoteOptions()
+        self.opt = opt
 
         from sipyco.pc_rpc import AsyncioClient
 
@@ -28,7 +23,7 @@ class MongoStreamerClient:
 
 
     async def __aenter__(self):
-        await self.rpc_client.connect_rpc(self.server_ip, self.rpc_port, "processing")
+        await self.rpc_client.connect_rpc(self.opt.server_ip, self.opt.rpc_port, "processing")
         return self
 
 
@@ -38,41 +33,36 @@ class MongoStreamerClient:
 
     async def run(
         self,
-        database,
-        doc_collection,
-        find_kwargs=None,
-        cache_collection="extract_cache",
-        extract_fn_factory="tweezers",
-        extract_fn_kwargs=None,
-        tweezer_pic_camera="all",
-        tweezer_pic_exclude=None,
-        tweezer_pic_include=None,
-        resolver_concurrency=128,
-        n_threads_server=None,
-        n_threads_client=1,
-        loading_queue_size=0,
-        processing_queue_size=1000,
-        stream_queue_size=500,
+        extract_fn_kwargs: dict = {},
+        find_kwargs: dict = {},
     ):
+        opt = self.opt
+
         # connect stream before starting so no docs are missed
         stream_reader, stream_writer = await asyncio.open_connection(
-            self.server_ip, self.stream_port,
+            opt.server_ip, opt.stream_port,
         )
 
         config = await self.rpc_client.start(
-            database, doc_collection,
-            find_kwargs=find_kwargs or {},
-            n_threads=n_threads_server,
-            loading_queue_size=loading_queue_size,
-            processing_queue_size=processing_queue_size,
-            stream_queue_size=stream_queue_size,
-            resolver_concurrency=resolver_concurrency,
-            cache_collection=cache_collection,
-            extract_fn_factory=extract_fn_factory,
-            extract_fn_kwargs=extract_fn_kwargs or {},
-            tweezer_pic_camera=tweezer_pic_camera,
-            tweezer_pic_exclude=tweezer_pic_exclude,
-            tweezer_pic_include=tweezer_pic_include,
+            host = opt.host,
+            port = opt.port,
+            database = opt.database,
+            doc_collection = opt.doc_collection,
+            cache_collection = opt.cache_collection,
+            extract_fn_factory = opt.extract_fn_factory,
+            extract_fn_kwargs = extract_fn_kwargs,
+            find_kwargs = find_kwargs,
+            tweezer_pic_camera = opt.tweezer_pic_camera,
+            tweezer_pic_exclude = opt.tweezer_pic_exclude,
+            tweezer_pic_include = opt.tweezer_pic_include,
+            toss_keys = opt.toss_keys,
+            keep_keys = opt.keep_keys,
+            record_processing_time = opt.record_processing_time,
+            n_semaphore_resolver = opt.n_semaphore_resolver,
+            n_threads_server = opt.n_threads_server,
+            loading_queue_size = opt.loading_queue_size,
+            processing_queue_size = opt.processing_queue_size,
+            stream_queue_size = opt.stream_queue_size,
         )
         bar_descriptions = config["bar_descriptions"]
         bar_postfix_keys = config.get("bar_postfix_keys", {})
@@ -87,7 +77,7 @@ class MongoStreamerClient:
 
         n_docs = p["n_docs"]
         doc_queue = asyncio.Queue()
-        server_prefix = f"[{self.server_ip}:{self.rpc_port}] "
+        server_prefix = f"[{opt.server_ip}:{opt.rpc_port}] "
 
         with ExitStack() as stack:
             bars = {
@@ -117,7 +107,7 @@ class MongoStreamerClient:
                     if p["done_processing"]:
                         return
 
-                    await asyncio.sleep(self.progress_interval)
+                    await asyncio.sleep(opt.progress_interval)
 
             async def receiver():
                 try:
@@ -147,7 +137,7 @@ class MongoStreamerClient:
 
                 loop = asyncio.get_running_loop()
                 futures = []
-                with ThreadPoolExecutor(max_workers=n_threads_client) as executor:
+                with ThreadPoolExecutor(max_workers=opt.n_threads_client) as executor:
                     while True:
                         data = await doc_queue.get()
                         if data is None:
@@ -161,48 +151,27 @@ class MongoStreamerClient:
 
 
 async def load_remote(
-    database: str,
-    doc_collection: str,
-    cache_collection: str = "extract_cache",
-    extract_fn_factory: str = "tweezers",
     extract_fn_kwargs: dict = {},
-    ### get_link_resolver arguments ###
-    tweezer_pic_camera: str = "all",
-    tweezer_pic_exclude: dict = None,
-    tweezer_pic_include: dict = None,
-    ### pipeline arguments ###
-    n_semaphore_resolver: int = 128,
-    n_threads_server: int = None,
-    n_threads_client: int = 1,
-    server_ip: str = "10.0.0.10",
-    rpc_port: int = 5000,
-    stream_port: int = 5001,
-    **find_kwargs,
+    find_kwargs: dict = {},
+    opt: LoadRemoteOptions = None,
 ) -> list[dict]:
     r"""Load and process documents via the remote NAS-based pipeline.
 
     Usage::
 
-        results = await load_remote(database="mydb", doc_collection="mycoll",
-                                    server_ip="10.0.0.10")
-    """
-    async with MongoStreamerClient(
-        server_ip=server_ip,
-        rpc_port=rpc_port,
-        stream_port=stream_port,
-    ) as client:
-        results = await client.run(
-            database=database,
-            doc_collection=doc_collection,
-            find_kwargs=find_kwargs or None,
-            cache_collection=cache_collection,
-            extract_fn_factory=extract_fn_factory,
-            extract_fn_kwargs=extract_fn_kwargs,
-            tweezer_pic_camera=tweezer_pic_camera,
-            tweezer_pic_exclude=tweezer_pic_exclude,
-            tweezer_pic_include=tweezer_pic_include,
-            resolver_concurrency=n_semaphore_resolver,
-            n_threads_server=n_threads_server,
-            n_threads_client=n_threads_client,
+        opts = LoadRemoteOptions(server_ip="10.0.0.10", database="mydb",
+                                 doc_collection="mycoll")
+        results = await load_remote(
+            opt = opts,
+            extract_fn_kwargs = {...},
+            find_kwargs = {"filter": {...}, "limit": 100},
         )
-    return results
+    """
+    if opt is None:
+        opt = LoadRemoteOptions()
+
+    async with MongoStreamerClient(opt=opt) as client:
+        return await client.run(
+            extract_fn_kwargs = extract_fn_kwargs,
+            find_kwargs = find_kwargs,
+        )
