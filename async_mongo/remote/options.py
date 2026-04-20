@@ -49,12 +49,12 @@ class LoadRemoteOptions:
     cache_collection: str = "extract_cache"
 
     ### extract_fn arguments ###
-    extract_fn_factory: typing.Literal["dummy", "roi", "tweezers"] = "tweezers"
+    extract_fn_factory: typing.Callable | typing.Literal["dummy", "roi", "tweezers"] = "tweezers"
 
     ### get_link_resolver arguments ###
     tweezer_pic_camera: typing.Literal["all", "bottom", "top"] = "all"
-    tweezer_pic_exclude: dict[str, list[int]] | None = None
-    tweezer_pic_include: dict[str, list[int]] | None = None
+    tweezer_pic_exclude: dict[str, list[int]] = field(default_factory=lambda: {"bottom": [], "top": []})
+    tweezer_pic_include: dict[str, list[int]] = field(default_factory=lambda: {"bottom": [], "top": []})
 
     ### get_process_fn arguments ###
     toss_keys: list[str] = field(default_factory=list)

@@ -44,8 +44,8 @@ class LoadLocalOptions:
 
     ### get_link_resolver arguments (ignored if `link_resolver` is provided) ###
     tweezer_pic_camera: typing.Literal["all", "bottom", "top"] = "all"
-    tweezer_pic_exclude: dict[str, list[int]] | None = None
-    tweezer_pic_include: dict[str, list[int]] | None = None
+    tweezer_pic_exclude: dict[str, list[int]] = field(default_factory=lambda: {"bottom": [], "top": []})
+    tweezer_pic_include: dict[str, list[int]] = field(default_factory=lambda: {"bottom": [], "top": []})
 
     ### get_process_fn arguments (ignored if `process_fn` is provided) ###
     toss_keys: list[str] = field(default_factory=list)
