@@ -64,11 +64,21 @@ async def find_and_process(
     count_kwargs = {k: v for k, v in find_kwargs.items() if k in ["skip", "limit", "collation", "hint"]}
     n_docs = await doc_coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
 
+    def tqdm_bar(desc: str, pos: int, enable: bool):
+        return tqdm(
+            total = n_docs,
+            desc = desc,
+            position = pos,
+            leave = True,
+            disable = not enable,
+            # unit = " experimental shots",
+        )
+
     loading_queue = asyncio.Queue()
     processing_queue = asyncio.Queue(maxsize=1000)
 
     async def producer():
-        with tqdm(total=n_docs, desc="exp. shots (network-limited)", position=0, leave=True, disable=not opt.show_producer_progress) as bar:
+        with tqdm_bar("exp. shots (network-limited)", 0, opt.show_producer_progress) as bar:
             async with doc_coll.find(**find_kwargs) as cursor:
                 async for doc in cursor:
                     await loading_queue.put(doc)
@@ -78,7 +88,7 @@ async def find_and_process(
     async def resolver():
         sem = asyncio.Semaphore(opt.n_semaphore_resolver)
 
-        with tqdm(total=n_docs, desc="pictures (network-limited)", position=1, leave=True, disable=not opt.show_resolver_progress) as bar:
+        with tqdm_bar("pictures (network-limited)", 1, opt.show_resolver_progress) as bar:
             async with link_resolver(mongo=mongo, opt=opt) as resolve:
 
                 async def resolve_and_enqueue(doc):
@@ -101,7 +111,7 @@ async def find_and_process(
     async def consumer() -> list[dict]:
         tqdm_lock = threading.Lock()
         try:
-            with tqdm(total=n_docs, desc="processing (CPU-limited)", position=2, leave=True, disable=not opt.show_consumer_progress) as bar:
+            with tqdm_bar("processing (CPU-limited)", 2, opt.show_consumer_progress) as bar:
 
                 def process_fn_tqdm(doc: dict) -> dict:
                     result = process_fn(doc)
@@ -126,7 +136,7 @@ async def find_and_process(
     tasks = [producer(), resolver(), consumer()]
 
     if opt.use_cache:
-        cache_bar = tqdm(total=n_docs, desc="cache writing (network-limited)", position=3, leave=True, unit=" docs")
+        cache_bar = tqdm_bar("cache writing (network-limited)", 3, opt.show_cache_writer_progress)
         counts = {"written": 0, "cached": 0}
         def on_doc_done(had_writes: bool) -> None:
             counts["written" if had_writes else "cached"] += 1

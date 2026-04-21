@@ -20,25 +20,22 @@ defaults_cryo = dict(
 class LocalOptions:
 
     r"""Central options object for all loading functions.
-    Instantiate:
+    Instantiate, then access/update values:
 
     opts = LocalOptions.m1(
         tweezer_pic_camera = "bottom",
+        toss_keys = ["^config\."],
     )
-
-    Then access/update values:
-
     opts.n_threads_consumer = 7
 
     The bad news: Jupyter's autoreload-magic does not apply
     to this class definition (for some reason?). If you want to
     change this definition, you have to restart your jupyter kernel."""
     
-    
+
     @classmethod
     def m1(cls, **kwargs):
         return cls(**(defaults_m1|kwargs))
-    
 
     @classmethod
     def cryo(cls, **kwargs):
@@ -48,7 +45,6 @@ class LocalOptions:
     #######################
     ### GLOBAL DEFAULTS ###
     #######################
-
 
     ### mongo ###
     host: str
@@ -82,7 +78,7 @@ class LocalOptions:
     show_producer_progress: bool = True
     show_resolver_progress: bool = True
     show_consumer_progress: bool = True
-
+    show_cache_writer_progress: bool = True
 
     ###############
     ### METHODS ###
