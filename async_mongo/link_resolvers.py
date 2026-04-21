@@ -7,6 +7,8 @@ import pymongo.asynchronous.mongo_client
 # import gridfs
 # import bson
 
+from .options import Options
+
 
 class LinkResolverDummy:
 
@@ -48,7 +50,7 @@ def normalize_link_resolver(
         return factory
 
 
-def get_link_resolver(opt) -> type:
+def get_link_resolver(opt: Options) -> type:
     r"""Reads `tweezer_pic_camera`, `tweezer_pic_exclude`, `tweezer_pic_include`,
     `use_cache`, `extract_code_hash` and `extract_kwargs_hash` off `opt`."""
 
@@ -65,7 +67,7 @@ def get_link_resolver(opt) -> type:
             opt,
         ):
             # instantiate mongo objects here; no need to clean them up
-            self.pictures_coll = mongo[opt.database][opt.doc_collection]
+            self.pictures_coll = mongo[opt.database][opt.pic_collection]
             self.cache_coll = mongo[opt.database][opt.cache_collection]
             # self.agridfs = gridfs.AsyncGridFS(mongo[opt.database])
         
