@@ -24,19 +24,32 @@ class ProcessingService:
     def __init__(self, loop):
         self._loop = loop
         self._progress = {
-            "n_docs": 0, "producer": 0, "resolver": 0, "consumer": 0,
-            "cache_writer": 0, "cache_written": 0, "cache_cached": 0,
-            "done_processing": False, "error": None,
+            "n_docs": 0,
+            "producer": 0,
+            "resolver": 0,
+            "consumer": 0,
+            "cache_writer": 0,
+            "cache_written": 0,
+            "cache_cached": 0,
+            "done_processing": False,
+            "error": None,
         }
         self._stream_queue = asyncio.Queue()
         self._lock = threading.Lock()
 
+
     def start(self, opts: dict, extract_fn_kwargs: dict, find_kwargs: dict) -> dict:
         with self._lock:
             self._progress = {
-                "n_docs": 0, "producer": 0, "resolver": 0, "consumer": 0,
-                "cache_writer": 0, "cache_written": 0, "cache_cached": 0,
-                "done_processing": False, "error": None,
+                "n_docs": 0,
+                "producer": 0,
+                "resolver": 0,
+                "consumer": 0,
+                "cache_writer": 0,
+                "cache_written": 0,
+                "cache_cached": 0,
+                "done_processing": False,
+                "error": None,
             }
         self._opt = Options(**opts)
         self._extract_fn_kwargs = extract_fn_kwargs
@@ -65,9 +78,11 @@ class ProcessingService:
             "frame_header_format": "!I",
         }
 
+
     def get_progress(self) -> dict:
         with self._lock:
             return dict(self._progress)
+
 
     async def _handle_stream(self, reader, writer):
         """Streams length-prefixed pickled docs to one client."""
@@ -82,6 +97,7 @@ class ProcessingService:
             writer.close()
             await writer.wait_closed()
 
+
     async def _run(self):
         try:
             async with pymongo.asynchronous.mongo_client.AsyncMongoClient(self._opt.host, self._opt.port) as mongo:
@@ -93,6 +109,7 @@ class ProcessingService:
             with self._lock:
                 self._progress["done_processing"] = True
             await self._stream_queue.put(None)
+
 
     async def _find_and_process(self, mongo):
         opt = self._opt
