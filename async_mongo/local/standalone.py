@@ -2,7 +2,6 @@ import asyncio
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-import psutil
 import pymongo.asynchronous.mongo_client
 from tqdm.auto import tqdm
 
@@ -19,20 +18,21 @@ async def find_and_process(
     extract_fn_kwargs: dict,
     find_kwargs: dict,
 ) -> list[dict]:
-    
+
     r"""Runs the local pipeline against an already-connected `mongo` client.
     Use `load_local` if you want the mongo client to be opened for you."""
 
-    opt.use_cache = opt.extract_fn_factory == "tweezers" and not extract_fn_kwargs.get("keep_pictures", False)
+    opt.resolve_runtime(extract_fn_kwargs)
 
     extract_fn_factory = opt.extract_fn_factory
     if not callable(extract_fn_factory):
         extract_fn_factory = EXTRACT_FN_FACTORIES[opt.extract_fn_factory]
 
-    opt.extract_code_hash, opt.extract_kwargs_hash = compute_extract_hashes(
-        extract_fn_factory = extract_fn_factory,
-        extract_fn_kwargs = extract_fn_kwargs,
-    )
+    if opt.use_cache:
+        opt.extract_code_hash, opt.extract_kwargs_hash = compute_extract_hashes(
+            extract_fn_factory = extract_fn_factory,
+            extract_fn_kwargs = extract_fn_kwargs,
+        )
 
     loop = asyncio.get_running_loop()
 
@@ -40,11 +40,11 @@ async def find_and_process(
         cache_coll = mongo[opt.database][opt.cache_collection]
         cache_queue = asyncio.Queue()
         cache_sink = get_cache_sink(loop=loop, cache_queue=cache_queue, opt=opt)
-    
+
     link_resolver = normalize_link_resolver(opt.link_resolver)
     if link_resolver is None:
         link_resolver = get_link_resolver(opt)
-    
+
     process_fn = opt.process_fn
     if process_fn is None:
         process_fn = get_process_fn(
@@ -52,10 +52,6 @@ async def find_and_process(
             opt = opt,
             cache_sink = cache_sink if opt.use_cache else None,
         )
-    
-    n_threads_consumer = opt.n_threads_consumer
-    if n_threads_consumer is None:
-        n_threads_consumer = psutil.cpu_count(logical=False) - 1
 
     doc_coll = mongo[opt.database][opt.doc_collection]
 
@@ -118,7 +114,7 @@ async def find_and_process(
                     return result
 
                 futures = []
-                with ThreadPoolExecutor(max_workers=n_threads_consumer) as executor:
+                with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
                     while True:
                         doc = await processing_queue.get()
                         if doc is None:

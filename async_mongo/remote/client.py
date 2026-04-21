@@ -14,6 +14,12 @@ from ..options import Options
 class MongoStreamerClient:
 
     def __init__(self, opt: Options):
+        if opt.link_resolver is not None or opt.process_fn is not None:
+            raise ValueError(
+                "`opt.link_resolver` and `opt.process_fn` are local-only "
+                "(they cannot be serialized over RPC). Unset them or use "
+                "`load_local` instead."
+            )
         self.opt = opt
 
         from sipyco.pc_rpc import AsyncioClient as RPCClient
@@ -31,8 +37,8 @@ class MongoStreamerClient:
 
     async def run(
         self,
-        find_kwargs: dict,
         extract_fn_kwargs: dict,
+        find_kwargs: dict,
     ) -> list[dict]:
         
         opt = self.opt

@@ -104,7 +104,19 @@ class Options:
     ### METHODS ###
     ###############
 
-    r"""No methods so far."""
+    def resolve_runtime(self, extract_fn_kwargs: dict) -> None:
+        r"""Populates run-time attributes that depend on other fields
+        (and on `extract_fn_kwargs`). Called once at the start of each
+        pipeline run. Idempotent for unchanged inputs."""
+
+        self.use_cache = (
+            self.extract_fn_factory == "tweezers"
+            and not extract_fn_kwargs.get("keep_pictures", False)
+        )
+
+        if self.n_threads_consumer is None:
+            import psutil
+            self.n_threads_consumer = psutil.cpu_count(logical=False) - 1
 
 
     ###########################

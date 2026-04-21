@@ -7,7 +7,6 @@ import struct
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-import psutil
 import pymongo.asynchronous.mongo_client
 
 from ..extract_fns import EXTRACT_FN_FACTORIES
@@ -60,10 +59,10 @@ class ProcessingService:
                 "error": None,
             }
         self._opt = Options(**opts)
+        self._opt.resolve_runtime(extract_fn_kwargs)
         self._extract_fn_kwargs = extract_fn_kwargs
         self._find_kwargs = find_kwargs
         self._stream_queue = asyncio.Queue(maxsize=self._opt.stream_queue_size)
-        self._opt.use_cache = self._opt.extract_fn_factory == "tweezers" and not extract_fn_kwargs.get("keep_pictures", False)
         self._loop.create_task(self._run())
         bar_descriptions = {
             "producer": "exp. shots (network)",
@@ -125,10 +124,11 @@ class ProcessingService:
         if not callable(extract_fn_factory):
             extract_fn_factory = EXTRACT_FN_FACTORIES[opt.extract_fn_factory]
 
-        opt.extract_code_hash, opt.extract_kwargs_hash = compute_extract_hashes(
-            extract_fn_factory = extract_fn_factory,
-            extract_fn_kwargs = extract_fn_kwargs,
-        )
+        if opt.use_cache:
+            opt.extract_code_hash, opt.extract_kwargs_hash = compute_extract_hashes(
+                extract_fn_factory = extract_fn_factory,
+                extract_fn_kwargs = extract_fn_kwargs,
+            )
 
         loop = self._loop
 
@@ -144,10 +144,6 @@ class ProcessingService:
             opt = opt,
             cache_sink = cache_sink if opt.use_cache else None,
         )
-        
-        n_threads_consumer = opt.n_threads_consumer
-        if n_threads_consumer is None:
-            n_threads_consumer = psutil.cpu_count(logical=False) - 1
 
         doc_coll = mongo[opt.database][opt.doc_collection]
 
@@ -192,7 +188,7 @@ class ProcessingService:
 
         async def consumer():
             try:
-                with ThreadPoolExecutor(max_workers=n_threads_consumer) as executor:
+                with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
                     futures = []
                     while True:
                         doc = await processing_queue.get()
