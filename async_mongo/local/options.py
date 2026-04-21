@@ -63,8 +63,8 @@ class LocalOptions:
     tweezer_pic_include: dict[str, list[int]] = field(default_factory=lambda: {"bottom": [], "top": []})
 
     ### get_process_fn arguments (ignored if `process_fn` is provided) ###
-    toss_keys: list[str] = field(default_factory=list)
-    keep_keys: list[str] = field(default_factory=list)
+    toss_keys: list[str] = field(default_factory=lambda: [])
+    keep_keys: list[str] = field(default_factory=lambda: [])
     record_processing_time: bool = False
 
     ### user overrides ###
