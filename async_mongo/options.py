@@ -119,14 +119,14 @@ class Options:
         if self.n_threads_consumer is None:
             self.n_threads_consumer = psutil.cpu_count(logical=False) - 1
 
+        extract_fn_factory = self.extract_fn_factory
+        if not callable(extract_fn_factory):
+            extract_fn_factory = EXTRACT_FN_FACTORIES[self.extract_fn_factory]
+
         self.use_cache = (
             self.extract_fn_factory == "tweezers"
             and not extract_fn_kwargs.get("keep_pictures", False)
         )
-
-        extract_fn_factory = self.extract_fn_factory
-        if not callable(extract_fn_factory):
-            extract_fn_factory = EXTRACT_FN_FACTORIES[self.extract_fn_factory]
 
         if self.use_cache:
             self.extract_code_hash, self.extract_kwargs_hash = compute_extract_hashes(

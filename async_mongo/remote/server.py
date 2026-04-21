@@ -38,6 +38,25 @@ class ProcessingService:
         self._lock = threading.Lock()
 
 
+    async def _handle_stream(self, reader, writer):
+        """Streams length-prefixed pickled docs to one client."""
+        try:
+            while True:
+                data = await self._stream_queue.get()
+                if data is None:
+                    break
+                writer.write(FRAME_HEADER.pack(len(data)) + data)
+            await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+
+    def get_progress(self) -> dict:
+        with self._lock:
+            return dict(self._progress)
+
+
     def start(
         self,
         opts: dict,
@@ -61,9 +80,9 @@ class ProcessingService:
         opt = Options(**opts)
         extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
         stream_queue = asyncio.Queue(maxsize=opt.stream_queue_size)
-        self._stream_queue = stream_queue  # so `_handle_stream` finds it
-
         loop = self._loop
+
+        self._stream_queue = stream_queue  # so `_handle_stream` finds it
 
         async def _find_and_process(mongo):
             if opt.use_cache:
@@ -196,25 +215,6 @@ class ProcessingService:
             "bar_postfix_keys": bar_postfix_keys,
             "frame_header_format": FRAME_HEADER_FORMAT,
         }
-
-
-    def get_progress(self) -> dict:
-        with self._lock:
-            return dict(self._progress)
-
-
-    async def _handle_stream(self, reader, writer):
-        """Streams length-prefixed pickled docs to one client."""
-        try:
-            while True:
-                data = await self._stream_queue.get()
-                if data is None:
-                    break
-                writer.write(FRAME_HEADER.pack(len(data)) + data)
-            await writer.drain()
-        finally:
-            writer.close()
-            await writer.wait_closed()
 
 
 def serve(
