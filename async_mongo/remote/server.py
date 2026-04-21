@@ -10,10 +10,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pymongo.asynchronous.mongo_client
 
+from ..options import Options
 from ..link_resolvers import get_link_resolver
 from ..process_fns import get_process_fn
 from ..cache import get_cache_sink, get_cache_writer
-from ..options import Options
 
 
 FRAME_HEADER_FORMAT = "!I"

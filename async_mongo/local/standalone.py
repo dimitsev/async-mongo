@@ -5,11 +5,10 @@ from concurrent.futures import ThreadPoolExecutor
 import pymongo.asynchronous.mongo_client
 from tqdm.auto import tqdm
 
-from ..cache import compute_extract_hashes, get_cache_sink, get_cache_writer
-from ..extract_fns import EXTRACT_FN_FACTORIES
+from ..options import Options
 from ..link_resolvers import get_link_resolver, normalize_link_resolver
 from ..process_fns import get_process_fn
-from ..options import Options
+from ..cache import get_cache_sink, get_cache_writer
 
 
 async def find_and_process(
