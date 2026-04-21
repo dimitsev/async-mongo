@@ -2,29 +2,47 @@ import typing
 from dataclasses import dataclass, field
 
 
+defaults_m1 = dict(
+    host = "10.0.0.11",
+    port = 27017,
+    database = "m1_experiment_v2",
+)
+
+
+defaults_cryo = dict(
+    host = "10.0.0.10",
+    port = 28017,
+    database = "m1p5_cryo_experiment",
+)
+
+
 @dataclass
 class LocalOptions:
 
-    r"""Central options object for `load_local` / `find_and_process`.
-    Instantiate, then access/update values:
+    r"""Central options object for all loading functions.
+    Instantiate:
 
-        opts = LocalOptions(
-            host = "10.0.0.11",
-            cache_collection = "my_cache",
-        )
-        opts.n_threads_consumer = 16
+    opts = LocalOptions.m1(
+        tweezer_pic_camera = "bottom",
+    )
 
-    Pass to `load_local`:
+    Then access/update values:
 
-        results = await load_local(
-            opt = opts,
-            extract_fn_kwargs = {...},
-            find_kwargs = {"filter": {...}, "limit": 100},
-        )
+    opts.n_threads_consumer = 7
 
     The bad news: Jupyter's autoreload-magic does not apply
     to this class definition (for some reason?). If you want to
     change this definition, you have to restart your jupyter kernel."""
+    
+    
+    @classmethod
+    def m1(cls, **kwargs):
+        return cls(**(defaults_m1|kwargs))
+    
+
+    @classmethod
+    def cryo(cls, **kwargs):
+        return cls(**(defaults_cryo|kwargs))
 
 
     #######################
@@ -33,10 +51,11 @@ class LocalOptions:
 
 
     ### mongo ###
-    host: str = "10.0.0.11"
-    port: int = 27017
-    database: str = "m1_experiment_v2"
+    host: str
+    port: int
+    database: str
     doc_collection: str = "experiment_data"
+    pic_collection: str = "pictures"
     cache_collection: str = "extract_cache"
 
     ### extract_fn arguments ###
