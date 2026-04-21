@@ -3,15 +3,17 @@ from dataclasses import dataclass, field
 
 
 defaults_m1 = dict(
-    host = "10.0.0.11",
-    port = 27017,
+    mongo_ip = "10.0.0.11",
+    mongo_port = 27017,
     database = "m1_experiment_v2",
+    rpc_ip = "10.0.0.11",
 )
 
 defaults_cryo = dict(
-    host = "10.0.0.10",
-    port = 28017,
+    mongo_ip = "10.0.0.10",
+    mongo_port = 28017,
     database = "m1p5_cryo_experiment",
+    rpc_ip = "10.0.0.10",
 )
 
 
@@ -49,13 +51,18 @@ class Options:
     ### GLOBAL DEFAULTS ###
     #######################
 
-    ### mongo ###
-    host: str
-    port: int
+    ### Mongo ###
+    mongo_ip: str
+    mongo_port: int
     database: str
     doc_collection: str = "experiment_data"
     pic_collection: str = "pictures"
     cache_collection: str = "extract_cache"
+
+    ### sipyco RPC server ###
+    rpc_ip: str = None # [ONLY REMOTE]
+    rpc_port: int = 5000 # [ONLY REMOTE]
+    stream_port: int = 5001 # [ONLY REMOTE] for TCP-streaming of results which bypasses pyon
 
     ### `extract_fn` arguments ###
     extract_fn_factory: typing.Callable | typing.Literal["dummy", "roi", "tweezers"] = "tweezers"
@@ -71,8 +78,8 @@ class Options:
     record_processing_time: bool = False
 
     ### user overrides ###
-    link_resolver: typing.Literal["dummy"] | typing.Callable | type | None = None # [ONLY LOCAL]
-    process_fn: typing.Callable | None = None # [ONLY LOCAL]
+    link_resolver: typing.Literal["dummy"] | typing.Callable | type | None = None # [ONLY LOCAL] overrides `get_link_resolver(...)`
+    process_fn: typing.Callable | None = None # [ONLY LOCAL] overrides `get_process_fn(...)`
 
     ### maximum numbers of concurrent calls ###
     n_semaphore_resolver: int = 128 # fetches from pic_collection and cache_collection
@@ -92,10 +99,6 @@ class Options:
     show_cache_writer_progress: bool = True
     progress_interval: float = 0.5 # [ONLY REMOTE] in seconds, period of progress queries to server
 
-    ### ports ###
-    rpc_port: int = 5000 # [ONLY REMOTE] for sipyco
-    stream_port: int = 5001 # [ONLY REMOTE] for TCP-streaming of results without sipyco
-
 
     ###############
     ### METHODS ###
@@ -113,6 +116,6 @@ class Options:
     helpers (`get_link_resolver`, `get_cache_sink`, ...) can read them
     off the single opt object without re-deriving them."""
 
-    use_cache: bool = False
-    extract_code_hash: str = ""
-    extract_kwargs_hash: str = ""
+    use_cache: bool = None
+    extract_code_hash: str = None
+    extract_kwargs_hash: str = None

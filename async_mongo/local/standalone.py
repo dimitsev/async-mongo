@@ -159,7 +159,7 @@ async def load_local(
     find_kwargs: dict,
 ) -> list[dict]:
 
-    async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.host, opt.port) as mongo:
+    async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.mongo_ip, opt.mongo_port) as mongo:
         return await find_and_process(
             mongo = mongo,
             opt = opt,

@@ -105,7 +105,7 @@ class ProcessingService:
 
     async def _run(self):
         try:
-            async with pymongo.asynchronous.mongo_client.AsyncMongoClient(self._opt.host, self._opt.port) as mongo:
+            async with pymongo.asynchronous.mongo_client.AsyncMongoClient(self._opt.mongo_ip, self._opt.mongo_port) as mongo:
                 await self._find_and_process(mongo)
         except Exception as e:
             with self._lock:
