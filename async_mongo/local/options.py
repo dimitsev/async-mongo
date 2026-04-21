@@ -3,12 +3,12 @@ from dataclasses import dataclass, field
 
 
 @dataclass
-class LoadLocalOptions:
+class LocalOptions:
 
     r"""Central options object for `load_local` / `find_and_process`.
     Instantiate, then access/update values:
 
-        opts = LoadLocalOptions(
+        opts = LocalOptions(
             host = "10.0.0.11",
             cache_collection = "my_cache",
         )

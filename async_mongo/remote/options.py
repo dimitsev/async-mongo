@@ -3,12 +3,12 @@ from dataclasses import dataclass, field
 
 
 @dataclass
-class LoadRemoteOptions:
+class RemoteOptions:
 
     r"""Central options object for `load_remote` / `MongoStreamerClient`.
     Instantiate, then access/update values:
 
-        opts = LoadRemoteOptions(
+        opts = RemoteOptions(
             server_ip = "10.0.0.10",
             host = "10.0.0.11",
             cache_collection = "my_cache",

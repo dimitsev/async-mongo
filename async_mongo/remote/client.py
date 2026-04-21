@@ -7,14 +7,14 @@ from contextlib import ExitStack
 
 from tqdm.auto import tqdm
 
-from .options import LoadRemoteOptions
+from .options import RemoteOptions
 
 
 class MongoStreamerClient:
 
-    def __init__(self, opt: LoadRemoteOptions = None):
+    def __init__(self, opt: RemoteOptions = None):
         if opt is None:
-            opt = LoadRemoteOptions()
+            opt = RemoteOptions()
         self.opt = opt
 
         from sipyco.pc_rpc import AsyncioClient
@@ -154,13 +154,13 @@ class MongoStreamerClient:
 async def load_remote(
     extract_fn_kwargs: dict = {},
     find_kwargs: dict = {},
-    opt: LoadRemoteOptions = None,
+    opt: RemoteOptions = None,
 ) -> list[dict]:
     r"""Load and process documents via the remote NAS-based pipeline.
 
     Usage::
 
-        opts = LoadRemoteOptions(server_ip="10.0.0.10", database="mydb",
+        opts = RemoteOptions(server_ip="10.0.0.10", database="mydb",
                                  doc_collection="mycoll")
         results = await load_remote(
             opt = opts,
@@ -169,7 +169,7 @@ async def load_remote(
         )
     """
     if opt is None:
-        opt = LoadRemoteOptions()
+        opt = RemoteOptions()
 
     async with MongoStreamerClient(opt=opt) as client:
         return await client.run(

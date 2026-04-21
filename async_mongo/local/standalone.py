@@ -10,20 +10,20 @@ from ..cache import compute_extract_hashes, get_cache_sink, get_cache_writer
 from ..extract_fns import EXTRACT_FN_FACTORIES
 from ..link_resolvers import get_link_resolver, normalize_link_resolver
 from ..process_fns import get_process_fn
-from .options import LoadLocalOptions
+from .options import LocalOptions
 
 
 async def find_and_process(
     mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient,
     extract_fn_kwargs: dict = {},
     find_kwargs: dict = {},
-    opt: LoadLocalOptions = None,
+    opt: LocalOptions = None,
 ) -> list[dict]:
     r"""Runs the local pipeline against an already-connected `mongo` client.
     Use `load_local` if you want the mongo client to be opened for you."""
 
     if opt is None:
-        opt = LoadLocalOptions()
+        opt = LocalOptions()
 
     opt.use_cache = opt.extract_fn_factory == "tweezers" and not extract_fn_kwargs.get("keep_pictures", False)
 
@@ -148,13 +148,13 @@ async def find_and_process(
 async def load_local(
     extract_fn_kwargs: dict = {},
     find_kwargs: dict = {},
-    opt: LoadLocalOptions = None,
+    opt: LocalOptions = None,
 ) -> list[dict]:
     r"""Opens an `AsyncMongoClient` using `opt.host` / `opt.port`, then runs
     `find_and_process`."""
 
     if opt is None:
-        opt = LoadLocalOptions()
+        opt = LocalOptions()
 
     async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.host, opt.port) as mongo:
         return await find_and_process(

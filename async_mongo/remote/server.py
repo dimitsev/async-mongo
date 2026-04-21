@@ -14,7 +14,7 @@ from ..extract_fns import EXTRACT_FN_FACTORIES
 from ..link_resolvers import get_link_resolver
 from ..process_fns import get_process_fn
 from ..cache import compute_extract_hashes, get_cache_sink, get_cache_writer
-from .options import LoadRemoteOptions
+from .options import RemoteOptions
 
 FRAME_HEADER = struct.Struct("!I")
 
@@ -59,7 +59,7 @@ class ProcessingService:
                 "done_processing": False, "error": None,
             }
         self._stream_queue = asyncio.Queue(maxsize=stream_queue_size)
-        self._opt = LoadRemoteOptions(
+        self._opt = RemoteOptions(
             host = host,
             port = port,
             database = database,
