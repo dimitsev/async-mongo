@@ -112,7 +112,8 @@ class Options:
     def resolve_runtime(self, extract_fn_kwargs: dict) -> typing.Callable:
 
         r"""Populates run-time attributes that depend on other fields
-        (and on `extract_fn_kwargs`). Called once at the start of each
+        (and on `extract_fn_kwargs`), and returns the resolved
+        `extract_fn_factory` callable. Called once at the start of each
         pipeline run. Idempotent for unchanged inputs."""
 
         if self.n_threads_consumer is None:
@@ -123,16 +124,16 @@ class Options:
             and not extract_fn_kwargs.get("keep_pictures", False)
         )
 
+        extract_fn_factory = self.extract_fn_factory
+        if not callable(extract_fn_factory):
+            extract_fn_factory = EXTRACT_FN_FACTORIES[self.extract_fn_factory]
+
         if self.use_cache:
             self.extract_code_hash, self.extract_kwargs_hash = compute_extract_hashes(
                 extract_fn_factory = extract_fn_factory,
                 extract_fn_kwargs = extract_fn_kwargs,
             )
 
-        extract_fn_factory = self.extract_fn_factory
-        if not callable(extract_fn_factory):
-            extract_fn_factory = EXTRACT_FN_FACTORIES[self.extract_fn_factory]
-        
         return extract_fn_factory
 
 

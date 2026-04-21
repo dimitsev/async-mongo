@@ -9,10 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pymongo.asynchronous.mongo_client
 
-from ..extract_fns import EXTRACT_FN_FACTORIES
 from ..link_resolvers import get_link_resolver
 from ..process_fns import get_process_fn
-from ..cache import compute_extract_hashes, get_cache_sink, get_cache_writer
+from ..cache import get_cache_sink, get_cache_writer
 from ..options import Options
 
 
@@ -45,7 +44,7 @@ class ProcessingService:
         extract_fn_kwargs: dict,
         find_kwargs: dict,
     ) -> dict:
-        
+
         with self._lock:
             self._progress = {
                 "n_docs": 0,
@@ -58,19 +57,135 @@ class ProcessingService:
                 "done_processing": False,
                 "error": None,
             }
-        self._opt = Options(**opts)
-        self._extract_fn_factory = self._opt.resolve_runtime(extract_fn_kwargs)
-        self._extract_fn_kwargs = extract_fn_kwargs
-        self._find_kwargs = find_kwargs
-        self._stream_queue = asyncio.Queue(maxsize=self._opt.stream_queue_size)
-        self._loop.create_task(self._run())
+
+        opt = Options(**opts)
+        extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
+        stream_queue = asyncio.Queue(maxsize=opt.stream_queue_size)
+        self._stream_queue = stream_queue  # so `_handle_stream` finds it
+
+        loop = self._loop
+
+        async def _find_and_process(mongo):
+            if opt.use_cache:
+                cache_coll = mongo[opt.database][opt.cache_collection]
+                cache_queue = asyncio.Queue()
+                cache_sink = get_cache_sink(loop=loop, cache_queue=cache_queue, opt=opt)
+
+            link_resolver = get_link_resolver(opt)
+
+            process_fn = get_process_fn(
+                extract_fn = extract_fn_factory(**extract_fn_kwargs),
+                opt = opt,
+                cache_sink = cache_sink if opt.use_cache else None,
+            )
+
+            doc_coll = mongo[opt.database][opt.doc_collection]
+
+            count_kwargs = {k: v for k, v in find_kwargs.items() if k in ["skip", "limit", "collation", "hint"]}
+            n_docs = await doc_coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
+
+            with self._lock:
+                self._progress["n_docs"] = n_docs
+
+            loading_queue = asyncio.Queue(maxsize=opt.loading_queue_size)
+            processing_queue = asyncio.Queue(maxsize=opt.processing_queue_size)
+
+            async def producer():
+                async with doc_coll.find(**find_kwargs) as cursor:
+                    async for doc in cursor:
+                        await loading_queue.put(doc)
+                        with self._lock:
+                            self._progress["producer"] += 1
+                    await loading_queue.put(None)
+
+            async def resolver():
+                sem = asyncio.Semaphore(opt.n_semaphore_resolver)
+                async with link_resolver(mongo=mongo, opt=opt) as resolve:
+
+                    async def resolve_and_enqueue(doc):
+                        async with sem:
+                            doc_resolved = await resolve(doc)
+                        await processing_queue.put(doc_resolved)
+                        with self._lock:
+                            self._progress["resolver"] += 1
+
+                    resolve_tasks = []
+
+                    while True:
+                        doc = await loading_queue.get()
+                        if doc is None:
+                            break
+                        resolve_tasks.append(asyncio.create_task(resolve_and_enqueue(doc)))
+
+                    await asyncio.gather(*resolve_tasks)
+                    await processing_queue.put(None)
+
+            async def consumer():
+                try:
+                    with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
+                        futures = []
+                        while True:
+                            doc = await processing_queue.get()
+                            if doc is None:
+                                break
+
+                            def process_and_append(d):
+                                result = process_fn(d)
+                                data = pickle.dumps(result)
+                                asyncio.run_coroutine_threadsafe(
+                                    stream_queue.put(data), loop
+                                ).result()
+                                with self._lock:
+                                    self._progress["consumer"] += 1
+
+                            futures.append(loop.run_in_executor(executor, process_and_append, doc))
+                        await asyncio.gather(*futures)
+                finally:
+                    if opt.use_cache:
+                        await cache_queue.put(None)
+
+            tasks = [producer(), resolver(), consumer()]
+
+            if opt.use_cache:
+                def on_doc_done(had_writes: bool) -> None:
+                    with self._lock:
+                        self._progress["cache_writer"] += 1
+                        if had_writes:
+                            self._progress["cache_written"] += 1
+                        else:
+                            self._progress["cache_cached"] += 1
+                cache_writer = get_cache_writer(
+                    loop = loop,
+                    cache_queue = cache_queue,
+                    cache_coll = cache_coll,
+                    opt = opt,
+                    on_doc_done = on_doc_done,
+                )
+                tasks.append(cache_writer())
+
+            await asyncio.gather(*tasks)
+
+        async def _run():
+            try:
+                async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.mongo_host, opt.mongo_port) as mongo:
+                    await _find_and_process(mongo)
+            except Exception as e:
+                with self._lock:
+                    self._progress["error"] = str(e)
+            finally:
+                with self._lock:
+                    self._progress["done_processing"] = True
+                await stream_queue.put(None)
+
+        loop.create_task(_run())
+
         bar_descriptions = {
             "producer": "exp. shots (network)",
             "resolver": "pictures (network)",
             "consumer": "processing (CPU)",
         }
         bar_postfix_keys = {}
-        if self._opt.use_cache:
+        if opt.use_cache:
             bar_descriptions["cache_writer"] = "cache writing (network)"
             bar_postfix_keys["cache_writer"] = {
                 "written": "cache_written",
@@ -100,126 +215,6 @@ class ProcessingService:
         finally:
             writer.close()
             await writer.wait_closed()
-
-
-    async def _run(self):
-        try:
-            async with pymongo.asynchronous.mongo_client.AsyncMongoClient(self._opt.mongo_host, self._opt.mongo_port) as mongo:
-                await self._find_and_process(mongo)
-        except Exception as e:
-            with self._lock:
-                self._progress["error"] = str(e)
-        finally:
-            with self._lock:
-                self._progress["done_processing"] = True
-            await self._stream_queue.put(None)
-
-
-    async def _find_and_process(self, mongo):
-        opt = self._opt
-        extract_fn_kwargs = self._extract_fn_kwargs
-        find_kwargs = self._find_kwargs
-
-        loop = self._loop
-
-        if opt.use_cache:
-            cache_coll = mongo[opt.database][opt.cache_collection]
-            cache_queue = asyncio.Queue()
-            cache_sink = get_cache_sink(loop=loop, cache_queue=cache_queue, opt=opt)
-
-        link_resolver = get_link_resolver(opt)
-
-        process_fn = get_process_fn(
-            extract_fn = self._extract_fn_factory(**extract_fn_kwargs),
-            opt = opt,
-            cache_sink = cache_sink if opt.use_cache else None,
-        )
-
-        doc_coll = mongo[opt.database][opt.doc_collection]
-
-        count_kwargs = {k: v for k, v in find_kwargs.items() if k in ["skip", "limit", "collation", "hint"]}
-        n_docs = await doc_coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
-
-        with self._lock:
-            self._progress["n_docs"] = n_docs
-
-        loading_queue = asyncio.Queue(maxsize=opt.loading_queue_size)
-        processing_queue = asyncio.Queue(maxsize=opt.processing_queue_size)
-
-        async def producer():
-            async with doc_coll.find(**find_kwargs) as cursor:
-                async for doc in cursor:
-                    await loading_queue.put(doc)
-                    with self._lock:
-                        self._progress["producer"] += 1
-                await loading_queue.put(None)
-
-        async def resolver():
-            sem = asyncio.Semaphore(opt.n_semaphore_resolver)
-            async with link_resolver(mongo=mongo, opt=opt) as resolve:
-
-                async def resolve_and_enqueue(doc):
-                    async with sem:
-                        doc_resolved = await resolve(doc)
-                    await processing_queue.put(doc_resolved)
-                    with self._lock:
-                        self._progress["resolver"] += 1
-
-                resolve_tasks = []
-
-                while True:
-                    doc = await loading_queue.get()
-                    if doc is None:
-                        break
-                    resolve_tasks.append(asyncio.create_task(resolve_and_enqueue(doc)))
-
-                await asyncio.gather(*resolve_tasks)
-                await processing_queue.put(None)
-
-        async def consumer():
-            try:
-                with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
-                    futures = []
-                    while True:
-                        doc = await processing_queue.get()
-                        if doc is None:
-                            break
-
-                        def process_and_append(d):
-                            result = process_fn(d)
-                            data = pickle.dumps(result)
-                            asyncio.run_coroutine_threadsafe(
-                                self._stream_queue.put(data), loop
-                            ).result()
-                            with self._lock:
-                                self._progress["consumer"] += 1
-
-                        futures.append(loop.run_in_executor(executor, process_and_append, doc))
-                    await asyncio.gather(*futures)
-            finally:
-                if opt.use_cache:
-                    await cache_queue.put(None)
-
-        tasks = [producer(), resolver(), consumer()]
-
-        if opt.use_cache:
-            def on_doc_done(had_writes: bool) -> None:
-                with self._lock:
-                    self._progress["cache_writer"] += 1
-                    if had_writes:
-                        self._progress["cache_written"] += 1
-                    else:
-                        self._progress["cache_cached"] += 1
-            cache_writer = get_cache_writer(
-                loop = loop,
-                cache_queue = cache_queue,
-                cache_coll = cache_coll,
-                opt = opt,
-                on_doc_done = on_doc_done,
-            )
-            tasks.append(cache_writer())
-
-        await asyncio.gather(*tasks)
 
 
 def serve(
