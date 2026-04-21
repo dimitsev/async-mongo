@@ -16,8 +16,8 @@ class MongoStreamerClient:
     def __init__(self, opt: Options):
         self.opt = opt
 
-        from sipyco.pc_rpc import AsyncioClient
-        self.rpc_client = AsyncioClient()
+        from sipyco.pc_rpc import AsyncioClient as RPCClient
+        self.rpc_client = RPCClient()
 
 
     async def __aenter__(self):
