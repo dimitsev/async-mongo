@@ -29,7 +29,12 @@ class MongoStreamerClient:
         await self.rpc_client.close_rpc()
 
 
-    async def run(self, find_kwargs: dict, extract_fn_kwargs: dict):
+    async def run(
+        self,
+        find_kwargs: dict,
+        extract_fn_kwargs: dict,
+    ) -> list[dict]:
+        
         opt = self.opt
 
         # connect stream before starting so no docs are missed
@@ -126,7 +131,11 @@ class MongoStreamerClient:
         return results
 
 
-async def load_remote(find_kwargs: dict, extract_fn_kwargs: dict, opt: Options) -> list[dict]:
+async def load_remote(
+    opt: Options,
+    extract_fn_kwargs: dict,
+    find_kwargs: dict,
+) -> list[dict]:
     
     r"""server.py must be running on NAS!"""
 

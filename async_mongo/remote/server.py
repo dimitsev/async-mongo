@@ -40,7 +40,13 @@ class ProcessingService:
         self._lock = threading.Lock()
 
 
-    def start(self, opts: dict, extract_fn_kwargs: dict, find_kwargs: dict) -> dict:
+    def start(
+        self,
+        opts: dict,
+        extract_fn_kwargs: dict,
+        find_kwargs: dict,
+    ) -> dict:
+        
         with self._lock:
             self._progress = {
                 "n_docs": 0,

@@ -16,8 +16,8 @@ from ..options import Options
 async def find_and_process(
     mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient,
     opt: Options,
-    find_kwargs: dict = {},
-    extract_fn_kwargs: dict = {},
+    extract_fn_kwargs: dict,
+    find_kwargs: dict,
 ) -> list[dict]:
     
     r"""Runs the local pipeline against an already-connected `mongo` client.
@@ -157,14 +157,14 @@ async def find_and_process(
 
 async def load_local(
     opt: Options,
-    find_kwargs: dict = {},
-    extract_fn_kwargs: dict = {},
+    extract_fn_kwargs: dict,
+    find_kwargs: dict,
 ) -> list[dict]:
 
     async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.host, opt.port) as mongo:
         return await find_and_process(
             mongo = mongo,
             opt = opt,
-            find_kwargs = find_kwargs,
             extract_fn_kwargs = extract_fn_kwargs,
+            find_kwargs = find_kwargs,
         )
