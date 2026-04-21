@@ -16,7 +16,9 @@ from ..process_fns import get_process_fn
 from ..cache import compute_extract_hashes, get_cache_sink, get_cache_writer
 from ..options import Options
 
-FRAME_HEADER = struct.Struct("!I")
+
+FRAME_HEADER_FORMAT = "!I"
+FRAME_HEADER = struct.Struct(FRAME_HEADER_FORMAT)
 
 
 class ProcessingService:
@@ -72,7 +74,7 @@ class ProcessingService:
         return {
             "bar_descriptions": bar_descriptions,
             "bar_postfix_keys": bar_postfix_keys,
-            "frame_header_format": "!I",
+            "frame_header_format": FRAME_HEADER_FORMAT,
         }
 
 
