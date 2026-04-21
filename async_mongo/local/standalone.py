@@ -15,20 +15,20 @@ from ..options import Options
 
 async def find_and_process(
     mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient,
-    extract_fn_kwargs: dict = {},
+    opt: Options,
     find_kwargs: dict = {},
-    opt: Options = None,
+    extract_fn_kwargs: dict = {},
 ) -> list[dict]:
+    
     r"""Runs the local pipeline against an already-connected `mongo` client.
     Use `load_local` if you want the mongo client to be opened for you."""
 
-    if opt is None:
-        raise TypeError("`opt` is required; see `Options.m1()` or `Options.cryo()` for lab-specific defaults")
-
     opt.use_cache = opt.extract_fn_factory == "tweezers" and not extract_fn_kwargs.get("keep_pictures", False)
 
-    if not callable(opt.extract_fn_factory):
-        opt.extract_fn_factory = EXTRACT_FN_FACTORIES[opt.extract_fn_factory]
+    if callable(opt.extract_fn_factory):
+        extract_fn_factory = opt.extract_fn_factory
+    else:
+        extract_fn_factory = EXTRACT_FN_FACTORIES[opt.extract_fn_factory]
 
     if opt.n_threads_consumer is None:
         opt.n_threads_consumer = psutil.cpu_count(logical=False) - 1
@@ -38,7 +38,7 @@ async def find_and_process(
     cache_sink = None
     if opt.use_cache:
         opt.extract_code_hash, opt.extract_kwargs_hash = compute_extract_hashes(
-            extract_fn_factory = opt.extract_fn_factory,
+            extract_fn_factory = extract_fn_factory,
             extract_fn_kwargs = extract_fn_kwargs,
         )
         cache_coll = mongo[opt.database][opt.cache_collection]
@@ -52,7 +52,7 @@ async def find_and_process(
 
     if opt.process_fn is None:
         process_fn = get_process_fn(
-            extract_fn = opt.extract_fn_factory(**extract_fn_kwargs),
+            extract_fn = extract_fn_factory(**extract_fn_kwargs),
             opt = opt,
             cache_sink = cache_sink,
         )
@@ -156,20 +156,15 @@ async def find_and_process(
 
 
 async def load_local(
-    extract_fn_kwargs: dict = {},
+    opt: Options,
     find_kwargs: dict = {},
-    opt: Options = None,
+    extract_fn_kwargs: dict = {},
 ) -> list[dict]:
-    r"""Opens an `AsyncMongoClient` using `opt.host` / `opt.port`, then runs
-    `find_and_process`."""
-
-    if opt is None:
-        raise TypeError("`opt` is required; see `Options.m1()` or `Options.cryo()` for lab-specific defaults")
 
     async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.host, opt.port) as mongo:
         return await find_and_process(
             mongo = mongo,
-            extract_fn_kwargs = extract_fn_kwargs,
-            find_kwargs = find_kwargs,
             opt = opt,
+            find_kwargs = find_kwargs,
+            extract_fn_kwargs = extract_fn_kwargs,
         )
