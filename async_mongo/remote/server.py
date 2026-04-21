@@ -5,6 +5,7 @@ import pickle
 import signal
 import struct
 import threading
+import typing
 from concurrent.futures import ThreadPoolExecutor
 
 import pymongo.asynchronous.mongo_client
@@ -78,13 +79,19 @@ class ProcessingService:
             }
 
         opt = Options(**opts)
-        opt.resolve_runtime(extract_fn_kwargs)
+        extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
         self._stream_queue = asyncio.Queue(maxsize=opt.stream_queue_size)
 
         async def _run():
             try:
                 async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.mongo_host, opt.mongo_port) as mongo:
-                    await self._find_and_process(mongo, opt, extract_fn_kwargs, find_kwargs)
+                    await self._find_and_process(
+                        mongo = mongo,
+                        opt = opt,
+                        extract_fn_kwargs = extract_fn_kwargs,
+                        find_kwargs = find_kwargs,
+                        extract_fn_factory = extract_fn_factory,
+                    )
             except Exception as e:
                 with self._lock:
                     self._progress["error"] = str(e)
@@ -114,8 +121,14 @@ class ProcessingService:
         }
 
 
-    async def _find_and_process(self, mongo, opt, extract_fn_kwargs, find_kwargs):
-        extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
+    async def _find_and_process(
+        self,
+        mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient,
+        opt: Options,
+        extract_fn_kwargs: dict,
+        find_kwargs: dict,
+        extract_fn_factory: typing.Callable,
+    ):
         loop = self._loop
 
         if opt.use_cache:
