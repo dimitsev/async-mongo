@@ -13,13 +13,10 @@ from ..options import Options
 
 class MongoStreamerClient:
 
-    def __init__(self, opt: Options = None):
-        if opt is None:
-            raise TypeError("`opt` is required; see `Options.m1()` or `Options.cryo()` for lab-specific defaults")
+    def __init__(self, opt: Options):
         self.opt = opt
 
         from sipyco.pc_rpc import AsyncioClient
-
         self.rpc_client = AsyncioClient()
 
 
@@ -134,23 +131,12 @@ class MongoStreamerClient:
 
 
 async def load_remote(
-    extract_fn_kwargs: dict = {},
-    find_kwargs: dict = {},
-    opt: Options = None,
+    find_kwargs: dict,
+    extract_fn_kwargs: dict,
+    opt: Options,
 ) -> list[dict]:
-    r"""Load and process documents via the remote NAS-based pipeline.
-
-    Usage::
-
-        opts = Options.m1()
-        results = await load_remote(
-            opt = opts,
-            extract_fn_kwargs = {...},
-            find_kwargs = {"filter": {...}, "limit": 100},
-        )
-    """
-    if opt is None:
-        raise TypeError("`opt` is required; see `Options.m1()` or `Options.cryo()` for lab-specific defaults")
+    
+    r"""server.py must be running on NAS!"""
 
     async with MongoStreamerClient(opt=opt) as client:
         return await client.run(
