@@ -8,7 +8,6 @@ defaults_m1 = dict(
     database = "m1_experiment_v2",
 )
 
-
 defaults_cryo = dict(
     host = "10.0.0.10",
     port = 28017,
@@ -17,12 +16,12 @@ defaults_cryo = dict(
 
 
 @dataclass
-class LocalOptions:
+class Options:
 
     r"""Central options object for all loading functions.
     Instantiate, then access/update values:
 
-    opts = LocalOptions.m1(
+    opts = Options.m1(
         tweezer_pic_camera = "bottom",
         toss_keys = ["^config\."],
     )

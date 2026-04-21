@@ -7,7 +7,7 @@ from .link_resolvers import LinkResolverDummy, get_link_resolver, normalize_link
 
 from .process_fns import visualize_nested_dict, flatten_dict, nest_dict, unpickle, get_process_fn
 
-from .local.options import LocalOptions
+from .local.options import Options
 from .local.standalone import load_local, find_and_process
 from .remote.options import RemoteOptions
 from .remote.client import load_remote, MongoStreamerClient
