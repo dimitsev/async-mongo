@@ -23,7 +23,7 @@ async def find_and_process(
     Use `load_local` if you want the mongo client to be opened for you."""
 
     if opt is None:
-        opt = Options()
+        raise TypeError("`opt` is required; see `Options.m1()` or `Options.cryo()` for lab-specific defaults")
 
     opt.use_cache = opt.extract_fn_factory == "tweezers" and not extract_fn_kwargs.get("keep_pictures", False)
 
@@ -164,7 +164,7 @@ async def load_local(
     `find_and_process`."""
 
     if opt is None:
-        opt = Options()
+        raise TypeError("`opt` is required; see `Options.m1()` or `Options.cryo()` for lab-specific defaults")
 
     async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.host, opt.port) as mongo:
         return await find_and_process(

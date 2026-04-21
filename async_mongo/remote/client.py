@@ -1,4 +1,5 @@
 import asyncio
+import dataclasses
 import pickle
 import struct
 import threading
@@ -7,14 +8,14 @@ from contextlib import ExitStack
 
 from tqdm.auto import tqdm
 
-from .options import RemoteOptions
+from ..options import Options
 
 
 class MongoStreamerClient:
 
-    def __init__(self, opt: RemoteOptions = None):
+    def __init__(self, opt: Options = None):
         if opt is None:
-            opt = RemoteOptions()
+            raise TypeError("`opt` is required; see `Options.m1()` or `Options.cryo()` for lab-specific defaults")
         self.opt = opt
 
         from sipyco.pc_rpc import AsyncioClient
@@ -42,26 +43,9 @@ class MongoStreamerClient:
         stream_reader, stream_writer = await asyncio.open_connection(opt.host, opt.stream_port)
 
         config = await self.rpc_client.start(
-            host = opt.host,
-            port = opt.port,
-            database = opt.database,
-            doc_collection = opt.doc_collection,
-            cache_collection = opt.cache_collection,
-            extract_fn_factory = opt.extract_fn_factory,
+            opts = dataclasses.asdict(opt),
             extract_fn_kwargs = extract_fn_kwargs,
             find_kwargs = find_kwargs,
-            tweezer_pic_camera = opt.tweezer_pic_camera,
-            tweezer_pic_exclude = opt.tweezer_pic_exclude,
-            tweezer_pic_include = opt.tweezer_pic_include,
-            toss_keys = opt.toss_keys,
-            keep_keys = opt.keep_keys,
-            record_processing_time = opt.record_processing_time,
-            n_semaphore_resolver = opt.n_semaphore_resolver,
-            n_semaphore_cache_writer = opt.n_semaphore_cache_writer,
-            n_threads_server = opt.n_threads_server,
-            loading_queue_size = opt.loading_queue_size,
-            processing_queue_size = opt.processing_queue_size,
-            stream_queue_size = opt.stream_queue_size,
         )
         bar_descriptions = config["bar_descriptions"]
         bar_postfix_keys = config.get("bar_postfix_keys", {})
@@ -152,14 +136,13 @@ class MongoStreamerClient:
 async def load_remote(
     extract_fn_kwargs: dict = {},
     find_kwargs: dict = {},
-    opt: RemoteOptions = None,
+    opt: Options = None,
 ) -> list[dict]:
     r"""Load and process documents via the remote NAS-based pipeline.
 
     Usage::
 
-        opts = RemoteOptions(host="10.0.0.10", database="mydb",
-                                 doc_collection="mycoll")
+        opts = Options.m1()
         results = await load_remote(
             opt = opts,
             extract_fn_kwargs = {...},
@@ -167,7 +150,7 @@ async def load_remote(
         )
     """
     if opt is None:
-        opt = RemoteOptions()
+        raise TypeError("`opt` is required; see `Options.m1()` or `Options.cryo()` for lab-specific defaults")
 
     async with MongoStreamerClient(opt=opt) as client:
         return await client.run(

@@ -14,7 +14,7 @@ from ..extract_fns import EXTRACT_FN_FACTORIES
 from ..link_resolvers import get_link_resolver
 from ..process_fns import get_process_fn
 from ..cache import compute_extract_hashes, get_cache_sink, get_cache_writer
-from .options import RemoteOptions
+from ..options import Options
 
 FRAME_HEADER = struct.Struct("!I")
 
@@ -31,58 +31,19 @@ class ProcessingService:
         self._stream_queue = asyncio.Queue()
         self._lock = threading.Lock()
 
-    def start(self,
-              host: str,
-              port: int,
-              database: str,
-              doc_collection: str,
-              cache_collection: str,
-              extract_fn_factory: str,
-              extract_fn_kwargs: dict,
-              find_kwargs: dict,
-              tweezer_pic_camera: str,
-              tweezer_pic_exclude: dict,
-              tweezer_pic_include: dict,
-              toss_keys: list,
-              keep_keys: list,
-              record_processing_time: bool,
-              n_semaphore_resolver: int,
-              n_semaphore_cache_writer: int,
-              n_threads_server: int,
-              loading_queue_size: int,
-              processing_queue_size: int,
-              stream_queue_size: int) -> dict:
+    def start(self, opts: dict, extract_fn_kwargs: dict, find_kwargs: dict) -> dict:
         with self._lock:
             self._progress = {
                 "n_docs": 0, "producer": 0, "resolver": 0, "consumer": 0,
                 "cache_writer": 0, "cache_written": 0, "cache_cached": 0,
                 "done_processing": False, "error": None,
             }
-        self._stream_queue = asyncio.Queue(maxsize=stream_queue_size)
-        self._opt = RemoteOptions(
-            host = host,
-            port = port,
-            database = database,
-            doc_collection = doc_collection,
-            cache_collection = cache_collection,
-            extract_fn_factory = extract_fn_factory,
-            tweezer_pic_camera = tweezer_pic_camera,
-            tweezer_pic_exclude = tweezer_pic_exclude,
-            tweezer_pic_include = tweezer_pic_include,
-            toss_keys = toss_keys,
-            keep_keys = keep_keys,
-            record_processing_time = record_processing_time,
-            n_semaphore_resolver = n_semaphore_resolver,
-            n_semaphore_cache_writer = n_semaphore_cache_writer,
-            n_threads_server = n_threads_server,
-            loading_queue_size = loading_queue_size,
-            processing_queue_size = processing_queue_size,
-            stream_queue_size = stream_queue_size,
-        )
+        self._opt = Options(**opts)
         self._extract_fn_kwargs = extract_fn_kwargs
         self._find_kwargs = find_kwargs
+        self._stream_queue = asyncio.Queue(maxsize=self._opt.stream_queue_size)
         self._opt.use_cache = (
-            extract_fn_factory == "tweezers"
+            self._opt.extract_fn_factory == "tweezers"
             and not extract_fn_kwargs.get("keep_pictures", False)
         )
         self._loop.create_task(self._run())
@@ -143,8 +104,8 @@ class ProcessingService:
         if not callable(opt.extract_fn_factory):
             opt.extract_fn_factory = EXTRACT_FN_FACTORIES[opt.extract_fn_factory]
 
-        if opt.n_threads_server is None:
-            opt.n_threads_server = psutil.cpu_count(logical=False) - 1
+        if opt.n_threads_consumer is None:
+            opt.n_threads_consumer = psutil.cpu_count(logical=False) - 1
 
         cache_sink = None
         if opt.use_cache:
@@ -207,7 +168,7 @@ class ProcessingService:
 
         async def consumer():
             try:
-                with ThreadPoolExecutor(max_workers=opt.n_threads_server) as executor:
+                with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
                     futures = []
                     while True:
                         doc = await processing_queue.get()
