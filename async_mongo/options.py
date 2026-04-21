@@ -1,19 +1,24 @@
 import typing
 from dataclasses import dataclass, field
 
+import psutil
+
+from .extract_fns import EXTRACT_FN_FACTORIES
+from .cache import compute_extract_hashes
+
 
 defaults_m1 = dict(
-    mongo_ip = "10.0.0.11",
+    mongo_host = "10.0.0.11",
     mongo_port = 27017,
     database = "m1_experiment_v2",
-    rpc_ip = "10.0.0.11",
+    rpc_host = "10.0.0.11",
 )
 
 defaults_cryo = dict(
-    mongo_ip = "10.0.0.10",
+    mongo_host = "10.0.0.10",
     mongo_port = 28017,
     database = "m1p5_cryo_experiment",
-    rpc_ip = "10.0.0.10",
+    rpc_host = "10.0.0.10",
 )
 
 
@@ -52,7 +57,7 @@ class Options:
     #######################
 
     ### Mongo ###
-    mongo_ip: str
+    mongo_host: str
     mongo_port: int
     database: str
     doc_collection: str = "experiment_data"
@@ -60,7 +65,7 @@ class Options:
     cache_collection: str = "extract_cache"
 
     ### sipyco RPC server ###
-    rpc_ip: str = None # [ONLY REMOTE]
+    rpc_host: str = None # [ONLY REMOTE]
     rpc_port: int = 5000 # [ONLY REMOTE]
     stream_port: int = 5001 # [ONLY REMOTE] for TCP-streaming of results which bypasses pyon
 
@@ -104,19 +109,31 @@ class Options:
     ### METHODS ###
     ###############
 
-    def resolve_runtime(self, extract_fn_kwargs: dict) -> None:
+    def resolve_runtime(self, extract_fn_kwargs: dict) -> typing.Callable:
+
         r"""Populates run-time attributes that depend on other fields
         (and on `extract_fn_kwargs`). Called once at the start of each
         pipeline run. Idempotent for unchanged inputs."""
+
+        if self.n_threads_consumer is None:
+            self.n_threads_consumer = psutil.cpu_count(logical=False) - 1
 
         self.use_cache = (
             self.extract_fn_factory == "tweezers"
             and not extract_fn_kwargs.get("keep_pictures", False)
         )
 
-        if self.n_threads_consumer is None:
-            import psutil
-            self.n_threads_consumer = psutil.cpu_count(logical=False) - 1
+        if self.use_cache:
+            self.extract_code_hash, self.extract_kwargs_hash = compute_extract_hashes(
+                extract_fn_factory = extract_fn_factory,
+                extract_fn_kwargs = extract_fn_kwargs,
+            )
+
+        extract_fn_factory = self.extract_fn_factory
+        if not callable(extract_fn_factory):
+            extract_fn_factory = EXTRACT_FN_FACTORIES[self.extract_fn_factory]
+        
+        return extract_fn_factory
 
 
     ###########################

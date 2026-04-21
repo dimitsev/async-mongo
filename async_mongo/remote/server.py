@@ -59,7 +59,7 @@ class ProcessingService:
                 "error": None,
             }
         self._opt = Options(**opts)
-        self._opt.resolve_runtime(extract_fn_kwargs)
+        self._extract_fn_factory = self._opt.resolve_runtime(extract_fn_kwargs)
         self._extract_fn_kwargs = extract_fn_kwargs
         self._find_kwargs = find_kwargs
         self._stream_queue = asyncio.Queue(maxsize=self._opt.stream_queue_size)
@@ -104,7 +104,7 @@ class ProcessingService:
 
     async def _run(self):
         try:
-            async with pymongo.asynchronous.mongo_client.AsyncMongoClient(self._opt.mongo_ip, self._opt.mongo_port) as mongo:
+            async with pymongo.asynchronous.mongo_client.AsyncMongoClient(self._opt.mongo_host, self._opt.mongo_port) as mongo:
                 await self._find_and_process(mongo)
         except Exception as e:
             with self._lock:
@@ -120,16 +120,6 @@ class ProcessingService:
         extract_fn_kwargs = self._extract_fn_kwargs
         find_kwargs = self._find_kwargs
 
-        extract_fn_factory = opt.extract_fn_factory
-        if not callable(extract_fn_factory):
-            extract_fn_factory = EXTRACT_FN_FACTORIES[opt.extract_fn_factory]
-
-        if opt.use_cache:
-            opt.extract_code_hash, opt.extract_kwargs_hash = compute_extract_hashes(
-                extract_fn_factory = extract_fn_factory,
-                extract_fn_kwargs = extract_fn_kwargs,
-            )
-
         loop = self._loop
 
         if opt.use_cache:
@@ -140,7 +130,7 @@ class ProcessingService:
         link_resolver = get_link_resolver(opt)
 
         process_fn = get_process_fn(
-            extract_fn = extract_fn_factory(**extract_fn_kwargs),
+            extract_fn = self._extract_fn_factory(**extract_fn_kwargs),
             opt = opt,
             cache_sink = cache_sink if opt.use_cache else None,
         )

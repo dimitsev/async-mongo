@@ -27,7 +27,7 @@ class MongoStreamerClient:
 
 
     async def __aenter__(self):
-        await self.rpc_client.connect_rpc(self.opt.rpc_ip, self.opt.rpc_port, "processing")
+        await self.rpc_client.connect_rpc(self.opt.rpc_host, self.opt.rpc_port, "processing")
         return self
 
 
@@ -44,7 +44,7 @@ class MongoStreamerClient:
         opt = self.opt
 
         # connect stream before starting so no docs are missed
-        stream_reader, stream_writer = await asyncio.open_connection(opt.rpc_ip, opt.stream_port)
+        stream_reader, stream_writer = await asyncio.open_connection(opt.rpc_host, opt.stream_port)
 
         config = await self.rpc_client.start(
             opts = dataclasses.asdict(opt),
@@ -64,7 +64,7 @@ class MongoStreamerClient:
 
         n_docs = p["n_docs"]
         doc_queue = asyncio.Queue()
-        server_prefix = f"[{opt.rpc_ip}:{opt.rpc_port}] "
+        server_prefix = f"[{opt.rpc_host}:{opt.rpc_port}] "
 
         with ExitStack() as stack:
             bars = {

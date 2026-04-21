@@ -22,17 +22,7 @@ async def find_and_process(
     r"""Runs the local pipeline against an already-connected `mongo` client.
     Use `load_local` if you want the mongo client to be opened for you."""
 
-    opt.resolve_runtime(extract_fn_kwargs)
-
-    extract_fn_factory = opt.extract_fn_factory
-    if not callable(extract_fn_factory):
-        extract_fn_factory = EXTRACT_FN_FACTORIES[opt.extract_fn_factory]
-
-    if opt.use_cache:
-        opt.extract_code_hash, opt.extract_kwargs_hash = compute_extract_hashes(
-            extract_fn_factory = extract_fn_factory,
-            extract_fn_kwargs = extract_fn_kwargs,
-        )
+    extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
 
     loop = asyncio.get_running_loop()
 
@@ -155,7 +145,7 @@ async def load_local(
     find_kwargs: dict,
 ) -> list[dict]:
 
-    async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.mongo_ip, opt.mongo_port) as mongo:
+    async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.mongo_host, opt.mongo_port) as mongo:
         return await find_and_process(
             mongo = mongo,
             opt = opt,
