@@ -46,8 +46,6 @@ def normalize_link_resolver(
             yield resolve
         
         return factory
-    
-    raise TypeError(f"link_resolver must be 'dummy', a callable, or a type, got {type(link_resolver)}")
 
 
 def get_link_resolver(opt) -> type:
