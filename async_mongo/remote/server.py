@@ -55,10 +55,7 @@ class ProcessingService:
         self._extract_fn_kwargs = extract_fn_kwargs
         self._find_kwargs = find_kwargs
         self._stream_queue = asyncio.Queue(maxsize=self._opt.stream_queue_size)
-        self._opt.use_cache = (
-            self._opt.extract_fn_factory == "tweezers"
-            and not extract_fn_kwargs.get("keep_pictures", False)
-        )
+        self._opt.use_cache = self._opt.extract_fn_factory == "tweezers" and not extract_fn_kwargs.get("keep_pictures", False)
         self._loop.create_task(self._run())
         bar_descriptions = {
             "producer": "exp. shots (network)",
