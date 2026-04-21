@@ -30,7 +30,11 @@ class Options:
     The bad news: Jupyter's autoreload-magic does not apply
     to this class definition (for some reason?). If you want to
     change this definition, you have to restart your jupyter kernel."""
-    
+
+
+    ####################
+    ### LAB DEFAULTS ###
+    ####################
 
     @classmethod
     def m1(cls, **kwargs):
@@ -53,31 +57,45 @@ class Options:
     pic_collection: str = "pictures"
     cache_collection: str = "extract_cache"
 
-    ### extract_fn arguments ###
+    ### `extract_fn` arguments ###
     extract_fn_factory: typing.Callable | typing.Literal["dummy", "roi", "tweezers"] = "tweezers"
 
-    ### get_link_resolver arguments (ignored if `link_resolver` is provided) ###
+    ### `get_link_resolver` arguments (ignored if `link_resolver` is provided) ###
     tweezer_pic_camera: typing.Literal["all", "bottom", "top"] = "all"
     tweezer_pic_exclude: dict[str, list[int]] = field(default_factory=lambda: {"bottom": [], "top": []})
     tweezer_pic_include: dict[str, list[int]] = field(default_factory=lambda: {"bottom": [], "top": []})
 
-    ### get_process_fn arguments (ignored if `process_fn` is provided) ###
+    ### `get_process_fn` arguments (ignored if `process_fn` is provided) ###
     toss_keys: list[str] = field(default_factory=lambda: [])
     keep_keys: list[str] = field(default_factory=lambda: [])
     record_processing_time: bool = False
 
     ### user overrides ###
-    link_resolver: typing.Literal["dummy"] | typing.Callable | type | None = None
-    process_fn: typing.Callable | None = None
+    link_resolver: typing.Literal["dummy"] | typing.Callable | type | None = None # [ONLY LOCAL]
+    process_fn: typing.Callable | None = None # [ONLY LOCAL]
 
-    ### pipeline arguments ###
-    n_semaphore_resolver: int = 128
-    n_threads_consumer: int | None = None # defaults to `psutil.cpu_count(logical=False) - 1`
-    n_semaphore_cache_writer: int = 128
+    ### maximum numbers of concurrent calls ###
+    n_semaphore_resolver: int = 128 # fetches from pic_collection and cache_collection
+    n_threads_consumer: int | None = None # threads execute process_fn, defaults to `psutil.cpu_count(logical=False) - 1`
+    n_semaphore_cache_writer: int = 128 # batch-writes to cache_collection
+    n_threads_client: int = 1 # [ONLY REMOTE] threads read out TCP connection
+
+    ### maximum numbers of docs to keep in memory simultaneously ###
+    loading_queue_size: int = 0 # from doc_collection (0 means unlimited)
+    processing_queue_size: int = 1000 # from pic_collection and cache_collection
+    stream_queue_size: int = 1000 # [ONLY REMOTE] final results, streamed to client via TCP connection
+    
+    ### tqdm progress bars ###
     show_producer_progress: bool = True
     show_resolver_progress: bool = True
     show_consumer_progress: bool = True
     show_cache_writer_progress: bool = True
+    progress_interval: float = 0.5 # [ONLY REMOTE] in seconds, period of progress queries to server
+
+    ### ports ###
+    rpc_port: int = 5000 # [ONLY REMOTE] for sipyco
+    stream_port: int = 5001 # [ONLY REMOTE] for TCP-streaming of results without sipyco
+
 
     ###############
     ### METHODS ###
