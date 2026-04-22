@@ -43,21 +43,23 @@ class MongoStreamerClient:
         
         opt = self.opt
 
-        # connect stream before starting so no docs are missed
-        stream_reader, stream_writer = await asyncio.open_connection(opt.rpc_host, opt.stream_port)
-
         config = await self.rpc_client.start(
             opts = dataclasses.asdict(opt),
             extract_fn_kwargs = extract_fn_kwargs,
             find_kwargs = find_kwargs,
         )
+        run_id = config["run_id"]
         bar_descriptions = config["bar_descriptions"]
         bar_postfix_keys = config.get("bar_postfix_keys", {})
         frame_header = struct.Struct(config["frame_header_format"])
 
+        stream_reader, stream_writer = await asyncio.open_connection(opt.rpc_host, opt.stream_port)
+        stream_writer.write(run_id.encode("ascii"))
+        await stream_writer.drain()
+
         # wait for n_docs to be known
         while True:
-            p = await self.rpc_client.get_progress()
+            p = await self.rpc_client.get_progress(run_id)
             if p["n_docs"] > 0 or p["done_processing"]:
                 break
             await asyncio.sleep(0.1)
@@ -79,7 +81,7 @@ class MongoStreamerClient:
 
             async def poller():
                 while True:
-                    p = await self.rpc_client.get_progress()
+                    p = await self.rpc_client.get_progress(run_id)
                     for key, bar in bars.items():
                         bar.n = p[key]
                         if key in bar_postfix_keys:
