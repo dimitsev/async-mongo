@@ -7,7 +7,7 @@ import pymongo.asynchronous.mongo_client
 # import gridfs
 # import bson
 
-from .encoding import mongo_decode
+from .encoding import mongo_decode_sync
 from .options import Options
 
 
@@ -169,7 +169,7 @@ def get_link_resolver(opt: Options) -> type:
             cache_hits = []
             for c_doc in cache_docs:
                 cache_hits.append(c_doc["picture_key"])
-                extracted = await mongo_decode(c_doc["extracted"])
+                extracted = mongo_decode_sync(c_doc["extracted"])
                 for k, v in extracted.items():
                     doc[k] = v
             

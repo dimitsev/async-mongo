@@ -66,6 +66,26 @@ async def mongo_encode(
     return bson.Binary(blob)
 
 
+def mongo_decode_sync(obj):
+    r"""Sync decoder, no GridFS. `bson.Binary` leaves are unpickled in
+    place; encountering a `{_GRIDFS_MARKER: oid}` dict raises, since
+    fetching GridFS contents requires an event loop (use the async
+    `mongo_decode` in that case)."""
+
+    if isinstance(obj, dict):
+        if set(obj) == {_GRIDFS_MARKER}:
+            raise ValueError(
+                f"Document contains a GridFS reference ({_GRIDFS_MARKER!r}); "
+                f"use async `mongo_decode` with an `agridfs` handle instead."
+            )
+        return {k: mongo_decode_sync(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [mongo_decode_sync(v) for v in obj]
+    if isinstance(obj, bson.Binary):
+        return pickle.loads(obj)
+    return obj
+
+
 async def mongo_decode(
     obj,
     agridfs: gridfs.asynchronous.grid_file.AsyncGridFS = None,
@@ -74,15 +94,14 @@ async def mongo_decode(
     objects from a Mongo document. `bson.Binary` leaves are unpickled
     in place; `{_GRIDFS_MARKER: oid}` dicts are fetched from GridFS and
     unpickled (requires `agridfs`). All other BSON-native types pass
-    through untouched."""
+    through untouched.
+    If `agridfs` is None this is a thin async wrapper around `mongo_decode_sync`."""
+
+    if agridfs is None:
+        return mongo_decode_sync(obj)
 
     if isinstance(obj, dict):
         if set(obj) == {_GRIDFS_MARKER}:
-            if agridfs is None:
-                raise ValueError(
-                    f"Document contains a GridFS reference ({_GRIDFS_MARKER!r}) "
-                    f"but `agridfs` is None."
-                )
             async with await agridfs.get(obj[_GRIDFS_MARKER]) as f:
                 return pickle.loads(await f.read())
         return {k: await mongo_decode(v, agridfs) for k, v in obj.items()}
