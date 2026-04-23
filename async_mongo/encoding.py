@@ -3,10 +3,8 @@ import pickle
 import typing
 
 import bson
+import gridfs.asynchronous.grid_file
 import numpy as np
-
-if typing.TYPE_CHECKING:
-    import gridfs.asynchronous.grid_file
 
 
 _BSON_NATIVE = (
@@ -14,13 +12,13 @@ _BSON_NATIVE = (
     datetime.datetime, bson.ObjectId, bson.Decimal128,
 )
 
-_INLINE_LIMIT = 3_000_000  # bytes; larger leaves spill to GridFS (if available)
+_INLINE_LIMIT = 3*(1024**2)  # bytes; larger leaves spill to GridFS (if available)
 _GRIDFS_MARKER = "__gridfs__"  # sole key of a dict that wraps a GridFS ObjectId
 
 
 async def mongo_encode(
     obj,
-    agridfs: "gridfs.asynchronous.grid_file.AsyncGridFS" = None,
+    agridfs: gridfs.asynchronous.grid_file.AsyncGridFS = None,
 ):
     r"""Recursively convert `obj` into a BSON-insertable form. Preserves
     dict/list structure so Mongo can still filter on keys.
@@ -33,14 +31,14 @@ async def mongo_encode(
       `{_GRIDFS_MARKER: oid}` dict so `mongo_decode` can distinguish it
       from an incidental ObjectId field."""
 
-    if isinstance(obj, dict):
-        return {k: await mongo_encode(v, agridfs) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        return [await mongo_encode(v, agridfs) for v in obj]
     if isinstance(obj, _BSON_NATIVE):
         return obj
     if isinstance(obj, np.generic):  # numpy scalar: int64, float32, bool_, ...
         return obj.item()
+    if isinstance(obj, dict):
+        return {k: await mongo_encode(v, agridfs) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [await mongo_encode(v, agridfs) for v in obj]
     blob = pickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL)
     if agridfs is not None and len(blob) > _INLINE_LIMIT:
         return {_GRIDFS_MARKER: await agridfs.put(blob)}
@@ -49,7 +47,7 @@ async def mongo_encode(
 
 async def mongo_decode(
     obj,
-    agridfs: "gridfs.asynchronous.grid_file.AsyncGridFS" = None,
+    agridfs: gridfs.asynchronous.grid_file.AsyncGridFS = None,
 ):
     r"""Inverse of `mongo_encode`. Reconstructs the original Python
     objects from a Mongo document. `bson.Binary` leaves are unpickled
