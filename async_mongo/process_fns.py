@@ -107,13 +107,10 @@ def get_process_fn(
 
         had_writes = False
         for pic_key, match_kwargs in pic_keys.items():
-            try:
-                doc, extracted = extract_fn(doc, pic_key, **match_kwargs)
-                if cache_sink is not None and pictures_id is not None:
-                    cache_sink(pictures_id, pic_key, extracted)
-                    had_writes = True
-            except Exception as e:
-                doc.setdefault("extract_errors", {})[pic_key] = repr(e)
+            doc, extracted = extract_fn(doc, pic_key, **match_kwargs)
+            if cache_sink is not None and pictures_id is not None:
+                cache_sink(pictures_id, pic_key, extracted)
+                had_writes = True
 
         if cache_sink is not None:
             cache_sink.doc_done(had_writes)

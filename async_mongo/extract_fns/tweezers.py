@@ -7,7 +7,11 @@ import numba
 import skimage
 
 
-@numba.jit("float64[:,:,:](float64[:,:], int64[:,:])", nopython=True, nogil=True, cache=True)
+class RoiError(IndexError):
+    pass
+
+
+@numba.jit("float64[:,:,:](float64[:,:], int64[:,:])", nopython=True, nogil=True, cache=True, boundscheck=True)
 def roi_cutouts(
     image: np.ndarray,
     rois: np.ndarray,
@@ -25,7 +29,7 @@ def roi_cutouts(
     return out
 
 
-@numba.jit("float64[:](float64[:,:], int64[:,:], float64)", nopython=True, nogil=True, cache=True)
+@numba.jit("float64[:](float64[:,:], int64[:,:], float64)", nopython=True, nogil=True, cache=True, boundscheck=True)
 def roi_sums(
     image: np.ndarray,
     rois: np.ndarray,
@@ -151,8 +155,14 @@ def get_extract_tweezers(
 
         if image.dtype != np.float64:
             image = image.astype(np.float64)
-
-        doc, extracted = add_key_funcs[camera](doc, image, suffix)
+        
+        try:
+            doc, extracted = add_key_funcs[camera](doc, image, suffix)
+        except IndexError as e:
+            img_msg = f"{pic_key} has shape (Y={image.shape[0]}, X={image.shape[1]}); "
+            x0, x1, y0, y1 = rois[camera].T
+            rois_msg = f"rois[\"{camera}\"] has ranges Y={y0.min()}...{y1.max()}; X={x0.min()}...{x1.max()}"
+            raise RoiError(img_msg + rois_msg) from e
 
         if keep_pictures:
             doc[pic_key.removeprefix("pictures.")] = doc.pop(pic_key)
