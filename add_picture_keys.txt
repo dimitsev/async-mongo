@@ -1,0 +1,14 @@
+count = 0; db.experiment_data.find(
+    { picture_keys: { $exists: false }, pictures: { $type: "objectId" } },
+    { pictures: 1 }
+).forEach(function(doc) {
+    var picDoc = db.pictures.findOne({ _id: doc.pictures }, { _id: 0 });
+    if (picDoc) {
+        db.experiment_data.updateOne(
+            { _id: doc._id },
+            { $set: { picture_keys: Object.keys(picDoc) } }
+        );
+    }
+    count++;
+    if (count % 1000 === 0) print("processed: " + count);
+}); print("done: " + count);
