@@ -118,9 +118,9 @@ def get_extract_tweezers(
         bkg_img = {}
 
     add_key_funcs = {}
-    for cam, rois_arr in rois.items():
+    for cam in rois.keys():
         if keep_roi_arrays:
-            x0, x1, y0, y1 = rois_arr.T
+            x0, x1, y0, y1 = rois[cam].T
             h = y1 - y0
             w = x1 - x0
             if h.min() == h.max() and w.min() == w.max():
@@ -129,7 +129,7 @@ def get_extract_tweezers(
                 fn = _add_keys_inhomog
         else:
             fn = _add_keys_sums_only
-        add_key_funcs[cam] = functools.partial(fn, rois_arr=rois_arr, bkg_val=bkg_val[cam])
+        add_key_funcs[cam] = functools.partial(fn, rois_arr=rois[cam], bkg_val=bkg_val[cam])
 
     tweezer_pic_pattern = re.compile(r"pictures\.tweezer_pic(?P<suffix>_\d+_(?P<camera>\w+))")
 
