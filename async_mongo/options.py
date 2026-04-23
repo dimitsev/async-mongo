@@ -1,5 +1,6 @@
 import typing
 from dataclasses import dataclass, field
+import os
 
 import psutil
 
@@ -20,6 +21,15 @@ defaults_cryo = dict(
     database = "m1p5_cryo_experiment",
     rpc_host = "10.0.0.10",
 )
+
+
+def get_overrides() -> dict:
+    overrides = {}
+
+    if (env_host := os.environ.get("ASYNC_MONGO_HOST")):
+        overrides["mongo_host"] = env_host
+    
+    return overrides
 
 
 @dataclass
@@ -45,11 +55,11 @@ class Options:
 
     @classmethod
     def m1(cls, **kwargs):
-        return cls(**(defaults_m1|kwargs))
+        return cls(**(defaults_m1|get_overrides()|kwargs))
 
     @classmethod
     def cryo(cls, **kwargs):
-        return cls(**(defaults_cryo|kwargs))
+        return cls(**(defaults_cryo|get_overrides()|kwargs))
 
 
     #######################
