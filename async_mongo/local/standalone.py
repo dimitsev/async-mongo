@@ -119,7 +119,7 @@ async def find_and_process(
     tasks = [producer(), resolver(), consumer()]
 
     if opt.use_cache:
-        cache_bar = tqdm_bar("cache writing (network-limited)", 3, opt.show_cache_writer_progress)
+        cache_bar = tqdm_bar("cache writing (network-limited)", 3, opt.use_cache and opt.show_cache_writer_progress)
         counts = {"written": 0, "cached": 0}
         def on_doc_done(had_writes: bool) -> None:
             counts["written" if had_writes else "cached"] += 1
