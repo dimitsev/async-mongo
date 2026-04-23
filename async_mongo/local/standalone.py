@@ -122,9 +122,9 @@ async def find_and_process(
 
         async def cacher():
             with tqdm_bar("cache writing (network-limited)", 3, opt.show_cache_writer_progress) as bar:
-                counts = {"newly written": 0, "already present": 0}
+                counts = {"newly_written": 0, "already_present": 0}
                 def on_doc_done(had_writes: bool) -> None:
-                    counts["written" if had_writes else "cached"] += 1
+                    counts["newly_written" if had_writes else "already_present"] += 1
                     bar.set_postfix(**counts, refresh=False)
                     bar.update(1)
                 cache_writer = get_cache_writer(
