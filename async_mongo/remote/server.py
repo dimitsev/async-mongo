@@ -29,8 +29,8 @@ def _new_progress() -> dict:
         "resolver": 0,
         "consumer": 0,
         "cache_writer": 0,
-        "cache_written": 0,
-        "cache_cached": 0,
+        "newly_written": 0,
+        "already_present": 0,
         "done_processing": False,
         "error": None,
     }
@@ -138,10 +138,7 @@ class ProcessingService:
         bar_postfix_keys = {}
         if opt.use_cache:
             bar_descriptions["cache_writer"] = ("cache writing (network)", opt.show_cache_writer_progress)
-            bar_postfix_keys["cache_writer"] = {
-                "written": "cache_written",
-                "cached": "cache_cached",
-            }
+            bar_postfix_keys["cache_writer"] = ["newly_written", "already_present"]
         return {
             "run_id": run.run_id,
             "bar_descriptions": bar_descriptions,
@@ -246,9 +243,9 @@ class ProcessingService:
                 with run.lock:
                     run.progress["cache_writer"] += 1
                     if had_writes:
-                        run.progress["cache_written"] += 1
+                        run.progress["newly_written"] += 1
                     else:
-                        run.progress["cache_cached"] += 1
+                        run.progress["already_present"] += 1
             cache_writer = get_cache_writer(
                 loop = loop,
                 cache_queue = cache_queue,

@@ -48,7 +48,6 @@ class MongoStreamerClient:
             extract_fn_kwargs = extract_fn_kwargs,
             find_kwargs = find_kwargs,
         )
-        frame_header = struct.Struct(run_config["frame_header_format"])
 
         stream_reader, stream_writer = await asyncio.open_connection(opt.rpc_host, opt.stream_port)
         stream_writer.write(run_config["run_id"].encode("ascii"))
@@ -64,6 +63,10 @@ class MongoStreamerClient:
         n_docs = p["n_docs"]
         doc_queue = asyncio.Queue()
         server_prefix = f"[{opt.rpc_host}:{opt.rpc_port}] "
+        
+        run_id = run_config["run_id"]
+        bar_postfix_keys = run_config["bar_postfix_keys"]
+        frame_header = struct.Struct(run_config["frame_header_format"])
 
         def tqdm_bar(desc: str, pos: int, enable: bool):
             return tqdm(
@@ -84,19 +87,19 @@ class MongoStreamerClient:
 
             async def poller():
                 while True:
-                    p = await self.rpc_client.get_progress(run_config["run_id"])
+                    progress = await self.rpc_client.get_progress(run_id)
                     for worker_name, bar in bars.items():
-                        bar.n = p[worker_name]
-                        if worker_name in run_config["bar_postfix_keys"]:
+                        bar.n = progress[worker_name]
+                        if worker_name in bar_postfix_keys:
                             bar.set_postfix(
-                                **{label: p[pkey] for label, pkey in run_config["bar_postfix_keys"][worker_name].items()},
+                                **{k: progress[k] for k in bar_postfix_keys[worker_name]},
                                 refresh=False,
                             )
                         bar.refresh()
 
-                    if p["error"]:
-                        raise RuntimeError(f"NAS error: {p['error']}")
-                    if p["done_processing"]:
+                    if progress["error"]:
+                        raise RuntimeError(f"NAS error: {progress['error']}")
+                    if progress["done_processing"]:
                         return
 
                     await asyncio.sleep(opt.progress_interval)
