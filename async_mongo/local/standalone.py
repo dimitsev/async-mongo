@@ -119,21 +119,24 @@ async def find_and_process(
     tasks = [producer(), resolver(), consumer()]
 
     if opt.use_cache:
-        cache_bar = tqdm_bar("cache writing (network-limited)", 3, opt.use_cache and opt.show_cache_writer_progress)
-        counts = {"written": 0, "cached": 0}
-        def on_doc_done(had_writes: bool) -> None:
-            counts["written" if had_writes else "cached"] += 1
-            cache_bar.set_postfix(**counts, refresh=False)
-            cache_bar.update(1)
-        cache_writer = get_cache_writer(
-            loop = loop,
-            cache_queue = cache_queue,
-            cache_coll = cache_coll,
-            opt = opt,
-            on_doc_done = on_doc_done,
-            on_finished = cache_bar.close,
-        )
-        tasks.append(cache_writer())
+
+        async def cacher():
+            with tqdm_bar("cache writing (network-limited)", 3, opt.use_cache and opt.show_cache_writer_progress) as bar:
+                counts = {"written": 0, "cached": 0}
+                def on_doc_done(had_writes: bool) -> None:
+                    counts["written" if had_writes else "cached"] += 1
+                    bar.set_postfix(**counts, refresh=False)
+                    bar.update(1)
+                cache_writer = get_cache_writer(
+                    loop = loop,
+                    cache_queue = cache_queue,
+                    cache_coll = cache_coll,
+                    opt = opt,
+                    on_doc_done = on_doc_done,
+                )
+                await cache_writer()
+        
+        tasks.append(cacher())
 
     return (await asyncio.gather(*tasks))[2]
 
