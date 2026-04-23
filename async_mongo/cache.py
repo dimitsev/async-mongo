@@ -101,9 +101,7 @@ def get_cache_writer(
     opt, # reads `n_semaphore_cache_writer` off `opt`
     batch_size: int = 100, # pictures
     batch_timeout: float = 0.5, # seconds
-    on_batch_written: typing.Callable[[int], None] = None, # called with number of entries written
     on_doc_done: typing.Callable[[bool], None] = None, # called with `had_writes` once per document
-    on_finished: typing.Callable[[], None] = None,
 ) -> typing.Callable:
 
     r"""Drains `cache_queue` and writes batches to `cache_coll` via
@@ -115,53 +113,41 @@ def get_cache_writer(
 
     sem = asyncio.Semaphore(opt.n_semaphore_cache_writer)
 
-    if on_batch_written is None:
-        async def _flush(batch: list[dict]):
-            async with sem:
-                await cache_coll.insert_many(batch)
-    else:
-        async def _flush(batch: list[dict]):
-            async with sem:
-                await cache_coll.insert_many(batch)
-            on_batch_written(len(batch))
+    async def _flush(batch: list[dict]):
+        async with sem:
+            await cache_coll.insert_many(batch)
 
     async def cache_writer():
         flush_tasks = []
         batch = []
-        try:
-            while True:
-                if len(batch) == 0: # start new batch with new `deadline`
-                    entry = await cache_queue.get()
-                    if entry is None: # exit condition
-                        break
-                    if isinstance(entry, _DocDone): # per-doc marker, bypass batch
-                        if on_doc_done is not None:
-                            on_doc_done(entry.had_writes)
-                        continue
-                    batch.append(entry)
-                    deadline = loop.time() + batch_timeout
-                else: # `batch` contains items, will be written when `deadline` or `batch_size` is reached
-                    remaining = max(0.0, deadline - loop.time())
-                    try:
-                        entry = await asyncio.wait_for(cache_queue.get(), timeout=remaining)
-                    except asyncio.TimeoutError: # write `batch`
-                        flush_tasks.append(asyncio.create_task(_flush(batch)))
-                        batch = []
-                    else: # `deadline` not reached yet
-                        if entry is None: # exit condition
-                            flush_tasks.append(asyncio.create_task(_flush(batch)))
-                            break
-                        if isinstance(entry, _DocDone): # per-doc marker, bypass batch
-                            if on_doc_done is not None:
-                                on_doc_done(entry.had_writes)
-                            continue
-                        batch.append(entry)
-                        if len(batch) >= batch_size: # write `batch`
-                            flush_tasks.append(asyncio.create_task(_flush(batch)))
-                            batch = []
-            await asyncio.gather(*flush_tasks)
-        finally:
-            if on_finished is not None:
-                on_finished()
+        while True:
+            if batch:
+                try:
+                    entry = await asyncio.wait_for(cache_queue.get(), timeout=max(0.0, deadline-loop.time()))
+                except asyncio.TimeoutError:
+                    flush_tasks.append(asyncio.create_task(_flush(batch)))
+                    batch = []
+                    continue
+            else:
+                entry = await cache_queue.get()
+
+            if entry is None:
+                if batch:
+                    flush_tasks.append(asyncio.create_task(_flush(batch)))
+                break
+            if isinstance(entry, _DocDone):
+                if on_doc_done is not None:
+                    on_doc_done(entry.had_writes)
+                continue
+
+            was_empty = not batch
+            batch.append(entry)
+            if was_empty:
+                deadline = loop.time() + batch_timeout
+            elif len(batch) >= batch_size:
+                flush_tasks.append(asyncio.create_task(_flush(batch)))
+                batch = []
+
+        await asyncio.gather(*flush_tasks)
 
     return cache_writer
