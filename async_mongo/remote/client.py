@@ -68,9 +68,9 @@ class MongoStreamerClient:
         with ExitStack() as stack:
             bars = {
                 worker_name: stack.enter_context(
-                    tqdm(total=n_docs, desc=f"{server_prefix}{desc}", position=i)
+                    tqdm(total=n_docs, desc=f"{server_prefix}{desc}", position=i, disable=not enabled)
                 )
-                for i, (worker_name, desc) in enumerate(run_config["bar_descriptions"].items())
+                for i, (worker_name, (desc, enabled)) in enumerate(run_config["bar_descriptions"].items())
             }
             transfer_bar = stack.enter_context(
                 tqdm(total=n_docs, desc="[localhost] transfer (docs)", position=len(bars))

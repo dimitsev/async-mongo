@@ -21,7 +21,7 @@ from ..cache import get_cache_sink, get_cache_writer
 FRAME_HEADER_FORMAT = "!I"
 FRAME_HEADER = struct.Struct(FRAME_HEADER_FORMAT)
 
-RUN_ID_BYTES = 32  # uuid.uuid4().hex length
+RUN_ID_BYTES = len(uuid.uuid4().hex)
 
 
 def _new_progress() -> dict:
@@ -52,6 +52,13 @@ class ProcessingService:
     def __init__(self, loop):
         self._loop = loop
         self._runs: dict[str, Run] = {}
+
+
+    def _new_run_id(self) -> str:
+        while True:
+            run_id = uuid.uuid4().hex
+            if run_id not in self._runs:
+                return run_id
 
 
     async def _handle_stream(self, reader, writer):
@@ -93,7 +100,7 @@ class ProcessingService:
         extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
 
         run = Run(
-            run_id = uuid.uuid4().hex,
+            run_id = self._new_run_id(),
             progress = _new_progress(),
             stream_queue = asyncio.Queue(maxsize=opt.stream_queue_size),
             lock = threading.Lock(),
@@ -125,13 +132,13 @@ class ProcessingService:
         self._loop.create_task(_run())
 
         bar_descriptions = {
-            "producer": "exp. shots (network)",
-            "resolver": "pictures (network)",
-            "consumer": "processing (CPU)",
+            "producer": ("exp. shots (network)", opt.show_producer_progress),
+            "resolver": ("pictures (network)", opt.show_resolver_progress),
+            "consumer": ("processing (CPU)", opt.show_consumer_progress),
         }
         bar_postfix_keys = {}
         if opt.use_cache:
-            bar_descriptions["cache_writer"] = "cache writing (network)"
+            bar_descriptions["cache_writer"] = ("cache writing (network)", opt.show_cache_writer_progress)
             bar_postfix_keys["cache_writer"] = {
                 "written": "cache_written",
                 "cached": "cache_cached",
