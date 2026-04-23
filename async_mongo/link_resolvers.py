@@ -7,6 +7,7 @@ import pymongo.asynchronous.mongo_client
 # import gridfs
 # import bson
 
+from .encoding import mongo_decode
 from .options import Options
 
 
@@ -168,7 +169,8 @@ def get_link_resolver(opt: Options) -> type:
             cache_hits = []
             for c_doc in cache_docs:
                 cache_hits.append(c_doc["picture_key"])
-                for k, v in c_doc["extracted"].items():
+                extracted = await mongo_decode(c_doc["extracted"])
+                for k, v in extracted.items():
                     doc[k] = v
             
             cache_misses = [k for k in tweezer_pic_keys if k not in cache_hits]

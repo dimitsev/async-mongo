@@ -3,6 +3,7 @@ import asyncio
 
 import pymongo
 
+from .encoding import mongo_encode_sync
 from .options import Options
 
 
@@ -33,7 +34,7 @@ def get_cache_sink(
             "picture_key": pic_key.removeprefix("pictures."),
             "extract_code_hash": opt.extract_code_hash,
             "extract_kwargs_hash": opt.extract_kwargs_hash,
-            "extracted": extracted,
+            "extracted": mongo_encode_sync(extracted),
         }
         loop.call_soon_threadsafe(cache_queue.put_nowait, doc)
 

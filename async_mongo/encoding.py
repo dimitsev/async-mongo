@@ -16,6 +16,23 @@ _INLINE_LIMIT = 3*(1024**2)  # bytes; larger leaves spill to GridFS (if availabl
 _GRIDFS_MARKER = "__gridfs__"  # sole key of a dict that wraps a GridFS ObjectId
 
 
+def mongo_encode_sync(obj):
+    r"""Sync encoder, no GridFS. Big leaves are pickled inline regardless
+    of size; if the resulting document exceeds Mongo's 16 MB limit,
+    `insert_many` will raise at write time. Safe to call from worker
+    threads where no event loop is available."""
+
+    if isinstance(obj, _BSON_NATIVE):
+        return obj
+    if isinstance(obj, np.generic):  # numpy scalar: int64, float32, bool_, ...
+        return obj.item()
+    if isinstance(obj, dict):
+        return {k: mongo_encode_sync(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [mongo_encode_sync(v) for v in obj]
+    return bson.Binary(pickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL))
+
+
 async def mongo_encode(
     obj,
     agridfs: gridfs.asynchronous.grid_file.AsyncGridFS = None,
@@ -29,18 +46,22 @@ async def mongo_encode(
     - if `agridfs` is given, pickle blobs larger than `_INLINE_LIMIT`
       bytes are uploaded to GridFS; the ObjectId is wrapped in a
       `{_GRIDFS_MARKER: oid}` dict so `mongo_decode` can distinguish it
-      from an incidental ObjectId field."""
+      from an incidental ObjectId field.
+    If `agridfs` is None this is a thin async wrapper around `mongo_encode_sync`."""
+
+    if agridfs is None:
+        return mongo_encode_sync(obj)
 
     if isinstance(obj, _BSON_NATIVE):
         return obj
-    if isinstance(obj, np.generic):  # numpy scalar: int64, float32, bool_, ...
+    if isinstance(obj, np.generic):
         return obj.item()
     if isinstance(obj, dict):
         return {k: await mongo_encode(v, agridfs) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):
         return [await mongo_encode(v, agridfs) for v in obj]
     blob = pickle.dumps(obj, protocol=pickle.HIGHEST_PROTOCOL)
-    if agridfs is not None and len(blob) > _INLINE_LIMIT:
+    if len(blob) > _INLINE_LIMIT:
         return {_GRIDFS_MARKER: await agridfs.put(blob)}
     return bson.Binary(blob)
 
