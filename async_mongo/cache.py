@@ -71,20 +71,20 @@ def get_cache_sink(
 ) -> typing.Callable:
 
     r"""Builds a thread-safe, fire-and-forget `cache_sink(pictures_id, pic_key,
-    extracted)` that packages the cache entry and schedules it onto the event
+    extracted)` that packages the cache doc and schedules it onto the event
     loop via `call_soon_threadsafe`. Consumer threads never block.
     The returned callable has a `doc_done(had_writes)` attribute that pushes
     a per-document completion marker onto the same queue."""
 
     def cache_sink(pictures_id, pic_key: str, extracted: dict) -> None:
-        entry = {
+        doc = {
             "pictures_id": pictures_id,
             "picture_key": pic_key.removeprefix("pictures."),
             "extract_code_hash": opt.extract_code_hash,
             "extract_kwargs_hash": opt.extract_kwargs_hash,
             "extracted": extracted,
         }
-        loop.call_soon_threadsafe(cache_queue.put_nowait, entry)
+        loop.call_soon_threadsafe(cache_queue.put_nowait, doc)
 
     def doc_done(had_writes: bool) -> None:
         loop.call_soon_threadsafe(cache_queue.put_nowait, _DocDone(had_writes))
@@ -98,15 +98,13 @@ def get_cache_writer(
     loop: asyncio.AbstractEventLoop,
     cache_queue: asyncio.Queue,
     cache_coll: pymongo.asynchronous.collection.AsyncCollection,
-    opt, # reads `n_semaphore_cache_writer` off `opt`
-    batch_size: int = 100, # pictures
-    batch_timeout: float = 0.5, # seconds
-    on_doc_done: typing.Callable[[bool], None] = None, # called with `had_writes` once per document
+    opt,
+    on_doc_done: typing.Callable[[bool], None], # called with `had_writes` once per document
 ) -> typing.Callable:
 
     r"""Drains `cache_queue` and writes batches to `cache_coll` via
     `insert_many`. Flushes when `batch_size` entries have accumulated or
-    `batch_timeout` seconds have elapsed since the first entry in the current
+    `batch_timeout` seconds have elapsed since the first doc in the current
     batch. Up to `opt.n_semaphore_cache_writer` writes can be in-flight
     concurrently. `_DocDone` markers bypass the batch and trigger
     `on_doc_done(had_writes)`. Exits when `cache_queue` yields `None`."""
@@ -123,28 +121,27 @@ def get_cache_writer(
         while True:
             if batch:
                 try:
-                    entry = await asyncio.wait_for(cache_queue.get(), timeout=max(0.0, deadline-loop.time()))
+                    doc = await asyncio.wait_for(cache_queue.get(), timeout=max(0.0, deadline-loop.time()))
                 except asyncio.TimeoutError:
                     flush_tasks.append(asyncio.create_task(_flush(batch)))
                     batch = []
                     continue
             else:
-                entry = await cache_queue.get()
+                doc = await cache_queue.get()
 
-            if entry is None:
+            if doc is None:
                 if batch:
                     flush_tasks.append(asyncio.create_task(_flush(batch)))
                 break
-            if isinstance(entry, _DocDone):
-                if on_doc_done is not None:
-                    on_doc_done(entry.had_writes)
+            if isinstance(doc, _DocDone):
+                on_doc_done(doc.had_writes)
                 continue
 
             was_empty = not batch
-            batch.append(entry)
+            batch.append(doc)
             if was_empty:
-                deadline = loop.time() + batch_timeout
-            elif len(batch) >= batch_size:
+                deadline = loop.time() + opt.cache_writer_batch_timeout
+            elif len(batch) >= opt.cache_writer_batch_size:
                 flush_tasks.append(asyncio.create_task(_flush(batch)))
                 batch = []
 

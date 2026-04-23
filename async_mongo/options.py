@@ -106,6 +106,10 @@ class Options:
     loading_queue_size: int = 0 # from doc_collection (0 means unlimited)
     processing_queue_size: int = 1000 # from pic_collection and cache_collection
     stream_queue_size: int = 1000 # [ONLY REMOTE] final results, streamed to client via TCP connection
+
+    ### cache writer batching ###
+    cache_writer_batch_size: int = 100 # in pictures, triggers a mongo `insert_many` when reached
+    cache_writer_batch_timeout: float = 0.5 # in seconds, triggers a mongo `insert_many` when reached
     
     ### tqdm progress bars ###
     show_producer_progress: bool = True
