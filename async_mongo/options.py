@@ -105,6 +105,20 @@ class Options:
     progress_interval: float = 0.5 # [ONLY REMOTE] in seconds, how often client queries server for progress
 
 
+    ###########################
+    ### RUN-TIME ATTRIBUTES ###
+    ###########################
+
+    r"""These are populated once during the pipeline (from other fields
+    and from `extract_fn_kwargs`). They are part of `opt` so that shared
+    helpers (`get_link_resolver`, `get_cache_sink`, ...) can read them
+    off the single opt object without re-deriving them."""
+
+    use_cache: bool = None
+    extract_code_hash: str = None
+    extract_kwargs_hash: str = None
+
+
     ###############
     ### METHODS ###
     ###############
@@ -135,17 +149,3 @@ class Options:
             )
 
         return extract_fn_factory
-
-
-    ###########################
-    ### RUN-TIME ATTRIBUTES ###
-    ###########################
-
-    r"""These are populated once during the pipeline (from other fields
-    and from `extract_fn_kwargs`). They are part of `opt` so that shared
-    helpers (`get_link_resolver`, `get_cache_sink`, ...) can read them
-    off the single opt object without re-deriving them."""
-
-    use_cache: bool = None
-    extract_code_hash: str = None
-    extract_kwargs_hash: str = None
