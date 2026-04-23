@@ -92,14 +92,13 @@ class ProcessingService:
         opt = Options(**opts)
         extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
 
-        run_id = uuid.uuid4().hex
         run = Run(
-            run_id = run_id,
+            run_id = uuid.uuid4().hex,
             progress = _new_progress(),
             stream_queue = asyncio.Queue(maxsize=opt.stream_queue_size),
             lock = threading.Lock(),
         )
-        self._runs[run_id] = run
+        self._runs[run.run_id] = run
 
         async def _run():
             try:
@@ -121,7 +120,7 @@ class ProcessingService:
                 await run.stream_queue.put(None)
                 # 60s grace window so the client's final get_progress() still
                 # resolves before the Run is evicted
-                self._loop.call_later(60, self._runs.pop, run_id, None)
+                self._loop.call_later(60, self._runs.pop, run.run_id, None)
 
         self._loop.create_task(_run())
 
@@ -138,7 +137,7 @@ class ProcessingService:
                 "cached": "cache_cached",
             }
         return {
-            "run_id": run_id,
+            "run_id": run.run_id,
             "bar_descriptions": bar_descriptions,
             "bar_postfix_keys": bar_postfix_keys,
             "frame_header_format": FRAME_HEADER_FORMAT,

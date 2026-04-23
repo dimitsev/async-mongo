@@ -43,23 +43,20 @@ class MongoStreamerClient:
         
         opt = self.opt
 
-        config = await self.rpc_client.start(
+        run_config = await self.rpc_client.start(
             opts = dataclasses.asdict(opt),
             extract_fn_kwargs = extract_fn_kwargs,
             find_kwargs = find_kwargs,
         )
-        run_id = config["run_id"]
-        bar_descriptions = config["bar_descriptions"]
-        bar_postfix_keys = config.get("bar_postfix_keys", {})
-        frame_header = struct.Struct(config["frame_header_format"])
+        frame_header = struct.Struct(run_config["frame_header_format"])
 
         stream_reader, stream_writer = await asyncio.open_connection(opt.rpc_host, opt.stream_port)
-        stream_writer.write(run_id.encode("ascii"))
+        stream_writer.write(run_config["run_id"].encode("ascii"))
         await stream_writer.drain()
 
         # wait for n_docs to be known
         while True:
-            p = await self.rpc_client.get_progress(run_id)
+            p = await self.rpc_client.get_progress(run_config["run_id"])
             if p["n_docs"] > 0 or p["done_processing"]:
                 break
             await asyncio.sleep(0.1)
@@ -70,10 +67,10 @@ class MongoStreamerClient:
 
         with ExitStack() as stack:
             bars = {
-                key: stack.enter_context(
+                worker_name: stack.enter_context(
                     tqdm(total=n_docs, desc=f"{server_prefix}{desc}", position=i)
                 )
-                for i, (key, desc) in enumerate(bar_descriptions.items())
+                for i, (worker_name, desc) in enumerate(run_config["bar_descriptions"].items())
             }
             transfer_bar = stack.enter_context(
                 tqdm(total=n_docs, desc="[localhost] transfer (docs)", position=len(bars))
@@ -81,12 +78,12 @@ class MongoStreamerClient:
 
             async def poller():
                 while True:
-                    p = await self.rpc_client.get_progress(run_id)
-                    for key, bar in bars.items():
-                        bar.n = p[key]
-                        if key in bar_postfix_keys:
+                    p = await self.rpc_client.get_progress(run_config["run_id"])
+                    for worker_name, bar in bars.items():
+                        bar.n = p[worker_name]
+                        if worker_name in run_config["bar_postfix_keys"]:
                             bar.set_postfix(
-                                **{label: p[pkey] for label, pkey in bar_postfix_keys[key].items()},
+                                **{label: p[pkey] for label, pkey in run_config["bar_postfix_keys"][worker_name].items()},
                                 refresh=False,
                             )
                         bar.refresh()
