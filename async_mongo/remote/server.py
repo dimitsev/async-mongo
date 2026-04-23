@@ -21,8 +21,6 @@ from ..cache import get_cache_sink, get_cache_writer
 FRAME_HEADER_FORMAT = "!I"
 FRAME_HEADER = struct.Struct(FRAME_HEADER_FORMAT)
 
-RUN_ID_BYTES = len(uuid.uuid4().hex)
-
 
 def _new_progress() -> dict:
     return {
@@ -52,6 +50,7 @@ class ProcessingService:
     def __init__(self, loop):
         self._loop = loop
         self._runs: dict[str, Run] = {}
+        self._n_bytes_run_id = len(self._new_run_id())
 
 
     def _new_run_id(self) -> str:
@@ -66,7 +65,7 @@ class ProcessingService:
         must write its 32-byte ASCII `run_id` first so we know which run's
         queue to drain."""
         try:
-            run_id = (await reader.readexactly(RUN_ID_BYTES)).decode("ascii")
+            run_id = (await reader.readexactly(self._n_bytes_run_id)).decode("ascii")
             run = self._runs.get(run_id)
             if run is None or run.stream_claimed:
                 return

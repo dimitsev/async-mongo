@@ -65,16 +65,22 @@ class MongoStreamerClient:
         doc_queue = asyncio.Queue()
         server_prefix = f"[{opt.rpc_host}:{opt.rpc_port}] "
 
+        def tqdm_bar(desc: str, pos: int, enable: bool):
+            return tqdm(
+                total = n_docs,
+                desc = desc,
+                position = pos,
+                leave = True,
+                disable = not enable,
+                # unit = " experimental shots",
+            )
+
         with ExitStack() as stack:
             bars = {
-                worker_name: stack.enter_context(
-                    tqdm(total=n_docs, desc=f"{server_prefix}{desc}", position=i, disable=not enabled)
-                )
+                worker_name: stack.enter_context(tqdm_bar(f"{server_prefix}{desc}", i, enabled))
                 for i, (worker_name, (desc, enabled)) in enumerate(run_config["bar_descriptions"].items())
             }
-            transfer_bar = stack.enter_context(
-                tqdm(total=n_docs, desc="[localhost] transfer (docs)", position=len(bars))
-            )
+            transfer_bar = stack.enter_context(tqdm_bar("[localhost] transfer (docs)", len(bars), opt.show_transfer_progress))
 
             async def poller():
                 while True:

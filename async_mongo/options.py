@@ -102,6 +102,7 @@ class Options:
     show_resolver_progress: bool = True
     show_consumer_progress: bool = True
     show_cache_writer_progress: bool = True
+    show_transfer_progress: bool = True # [ONLY REMOTE]
     progress_interval: float = 0.5 # [ONLY REMOTE] in seconds, how often client queries server for progress
 
 
