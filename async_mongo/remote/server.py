@@ -62,8 +62,8 @@ class ProcessingService:
 
     async def _handle_stream(self, reader, writer):
         """Streams length-prefixed pickled docs to one client. The client
-        must write its 32-byte ASCII `run_id` first so we know which run's
-        queue to drain."""
+        must write its run_id (`self._n_bytes_run_id` ASCII bytes) first
+        so we know which run's queue to drain."""
         try:
             run_id = (await reader.readexactly(self._n_bytes_run_id)).decode("ascii")
             run = self._runs.get(run_id)
