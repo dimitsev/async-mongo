@@ -1,58 +1,9 @@
 import typing
 import asyncio
-import hashlib
-import inspect
 
-import numpy as np
 import pymongo
 
-
-def _canonicalize_for_hash(obj) -> bytes:
-
-    r"""Serialize arbitrary kwargs into bytes that are identical for value-equal
-    inputs. Numpy arrays are serialized as (shape, dtype, bytes) so that two
-    arrays with the same shape, dtype and contents hash identically regardless
-    of memory layout."""
-    
-    if isinstance(obj, np.ndarray):
-        return b"ndarray|" + repr(obj.shape).encode() + b"|" + obj.dtype.str.encode() + b"|" + obj.tobytes()
-    
-    if isinstance(obj, dict):
-        parts = [b"dict|"]
-        for k in sorted(obj.keys(), key=lambda x: repr(x)):
-            parts.append(repr(k).encode())
-            parts.append(b":")
-            parts.append(_canonicalize_for_hash(obj[k]))
-            parts.append(b";")
-        return b"".join(parts)
-    
-    if isinstance(obj, (list, tuple)):
-        head = b"list|" if isinstance(obj, list) else b"tuple|"
-        return head + b",".join(_canonicalize_for_hash(x) for x in obj)
-    
-    return repr(obj).encode()
-
-
-def compute_extract_hashes(
-    extract_fn_factory: typing.Callable,
-    extract_fn_kwargs: dict,
-) -> tuple[str, str]:
-    
-    r"""Central hash computation used to tag cache entries.
-    `code_hash` is derived from the Python file of `extract_fn_factory`,
-    so any edit to its file busts the cache.
-    `kwargs_hash` is derived from a canonicalized repr of
-    `extract_fn_kwargs`, which are passed to `extract_fn_factory`."""
-    
-    source_file = inspect.getfile(extract_fn_factory)
-    with open(source_file, "rb") as f:
-        source = f.read()
-    code_hash = hashlib.sha256(source).hexdigest()[:16]
-
-    blob = _canonicalize_for_hash(extract_fn_kwargs)
-    kwargs_hash = hashlib.sha256(blob).hexdigest()[:16]
-
-    return code_hash, kwargs_hash
+from .options import Options
 
 
 class _DocDone:
@@ -67,7 +18,7 @@ class _DocDone:
 def get_cache_sink(
     loop: asyncio.AbstractEventLoop,
     cache_queue: asyncio.Queue,
-    opt, # reads `extract_code_hash` and `extract_kwargs_hash` off `opt`
+    opt: Options, # reads `extract_code_hash` and `extract_kwargs_hash` off `opt`
 ) -> typing.Callable:
 
     r"""Builds a thread-safe, fire-and-forget `cache_sink(pictures_id, pic_key,
@@ -98,7 +49,7 @@ def get_cache_writer(
     loop: asyncio.AbstractEventLoop,
     cache_queue: asyncio.Queue,
     cache_coll: pymongo.asynchronous.collection.AsyncCollection,
-    opt,
+    opt: Options,
     on_doc_done: typing.Callable[[bool], None], # called with `had_writes` once per document
 ) -> typing.Callable:
 

@@ -5,7 +5,7 @@ import os
 import psutil
 
 from .extract_fns import EXTRACT_FN_FACTORIES
-from .cache import compute_extract_hashes
+from .hashing import compute_extract_hashes
 
 
 defaults_m1 = dict(
