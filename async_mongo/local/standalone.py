@@ -79,16 +79,14 @@ async def find_and_process(
                         doc_resolved = await resolve(doc)
                     await processing_queue.put(doc_resolved)
                     bar.update(1)
-
-                resolve_tasks = []
-
-                while True:
-                    doc = await loading_queue.get()
-                    if doc is None:
-                        break
-                    resolve_tasks.append(asyncio.create_task(resolve_and_enqueue(doc)))
-
-                await asyncio.gather(*resolve_tasks)
+                
+                async with asyncio.TaskGroup() as tg:
+                    while True:
+                        doc = await loading_queue.get()
+                        if doc is None:
+                            break
+                        tg.create_task(resolve_and_enqueue(doc))
+                
                 await processing_queue.put(None)
 
     async def consumer() -> list[dict]:
@@ -119,7 +117,6 @@ async def find_and_process(
     tasks = [producer(), resolver(), consumer()]
 
     if opt.use_cache:
-
         async def cacher():
             with tqdm_bar("cache writing (network-limited)", 3, opt.show_cache_writer_progress) as bar:
                 counts = {"newly_written": 0, "already_present": 0}
@@ -130,15 +127,13 @@ async def find_and_process(
                     counts["already_present"] += n_total-n_new
                     bar.set_postfix(**counts, refresh=False)
                     bar.update(n_total)
-                cache_writer = get_cache_writer(
+                await get_cache_writer(
                     loop = loop,
                     cache_queue = cache_queue,
                     cache_coll = cache_coll,
                     opt = opt,
                     on_batch_done = on_batch_done,
                 )
-                await cache_writer()
-        
         tasks.append(cacher())
 
     return (await asyncio.gather(*tasks))[2]
