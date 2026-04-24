@@ -229,8 +229,6 @@ class ProcessingService:
             if opt.use_cache:
                 await cache_queue.put(None)
 
-        tasks = [producer(), resolver(), consumer()]
-
         if opt.use_cache:
             def on_batch_done(had_writes: list[bool]):
                 n_total = len(had_writes)
@@ -246,9 +244,13 @@ class ProcessingService:
                 opt = opt,
                 on_batch_done = on_batch_done,
             )
-            tasks.append(cache_writer())
-
-        await asyncio.gather(*tasks)
+        
+        async with asyncio.TaskGroup() as tg:
+            tg.create_task(producer())
+            tg.create_task(resolver())
+            tg.create_task(consumer())
+            if opt.use_cache:
+                tg.create_task(cache_writer())
 
 
 def serve(

@@ -113,9 +113,7 @@ async def find_and_process(
             await cache_queue.put(None)
 
         return results
-
-    tasks = [producer(), resolver(), consumer()]
-
+    
     if opt.use_cache:
         async def cacher():
             with tqdm_bar("cache writing (network-limited)", 3, opt.show_cache_writer_progress) as bar:
@@ -134,9 +132,15 @@ async def find_and_process(
                     opt = opt,
                     on_batch_done = on_batch_done,
                 )
-        tasks.append(cacher())
+    
+    async with asyncio.TaskGroup() as tg:
+        tg.create_task(producer())
+        tg.create_task(resolver())
+        consumer_task = tg.create_task(consumer())
+        if opt.use_cache:
+            tg.create_task(cacher())
 
-    return (await asyncio.gather(*tasks))[2]
+    return consumer_task.result()
 
 
 async def load_local(
