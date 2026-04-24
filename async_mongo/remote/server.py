@@ -239,19 +239,19 @@ class ProcessingService:
         tasks = [producer(), resolver(), consumer()]
 
         if opt.use_cache:
-            def on_doc_done(had_writes: bool) -> None:
+            def on_batch_done(had_writes: list[bool]):
+                n_total = len(had_writes)
+                n_new = sum(had_writes)
                 with run.lock:
-                    run.progress["cache_writer"] += 1
-                    if had_writes:
-                        run.progress["newly_written"] += 1
-                    else:
-                        run.progress["already_present"] += 1
+                    run.progress["cache_writer"] += n_total
+                    run.progress["newly_written"] += n_new
+                    run.progress["already_present"] += n_total-n_new
             cache_writer = get_cache_writer(
                 loop = loop,
                 cache_queue = cache_queue,
                 cache_coll = cache_coll,
                 opt = opt,
-                on_doc_done = on_doc_done,
+                on_batch_done = on_batch_done,
             )
             tasks.append(cache_writer())
 

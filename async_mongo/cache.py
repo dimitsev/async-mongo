@@ -51,83 +51,68 @@ def get_cache_writer(
     cache_queue: asyncio.Queue,
     cache_coll: pymongo.asynchronous.collection.AsyncCollection,
     opt: Options,
-    on_doc_done: typing.Callable[[bool], None], # called with `had_writes` once per document
+    on_batch_done: typing.Callable[[list[bool]], None],
 ) -> typing.Callable:
 
     r"""Drains `cache_queue` and writes batches to `cache_coll` via
-    `insert_many`. Flushes when `batch_size` entries have accumulated or
-    `batch_timeout` seconds have elapsed since the first entry in the
-    current batch. Up to `opt.n_semaphore_cache_writer` writes can be
-    in-flight concurrently. Exits when `cache_queue` yields `None`.
+    `insert_many`. Flushes when `batch_size` docs have accumulated or
+    `batch_timeout` seconds have elapsed since the first doc in the
+    current batch.
 
-    `on_doc_done(had_writes)` is called once per document:
-    - with `had_writes=False` (all pic_keys were cache hits): fires
-      immediately on the `_DocDone` marker.
-    - with `had_writes=True`: fires only after Mongo has ack'd
-      `insert_many` for every batch that contained this document's cache
-      entries. This makes the progress counter reflect committed writes
-      rather than just queued ones.
+    After each flush, `on_batch_done` is called with the
+    equivalent of `[shot_marker.had_writes for shot_marker in batch]`.
+    Up to `opt.n_semaphore_cache_writer` batch writes can be in-flight
+    concurrently.
 
     Runs inside an `asyncio.TaskGroup`: the first `insert_many` failure
     cancels the remaining flushes and is re-raised immediately, rather
-    than being deferred until the queue has fully drained."""
+    than being deferred until `cache_queue` has fully drained.
+    
+    Exits normally when `cache_queue` yields `None`."""
 
     sem = asyncio.Semaphore(opt.n_semaphore_cache_writer)
 
-    async def _flush(batch: list[dict]):
-        async with sem:
-            await cache_coll.insert_many(batch)
+    async def _mongo_flush_and_tqdm_update(batch: list[dict], shot_writes: list[bool]):
+        if batch:
+            async with sem:
+                await cache_coll.insert_many(batch)
+        if shot_writes:
+            on_batch_done(shot_writes)
 
     async def cache_writer():
-        batch = []
-        inflight: set[asyncio.Task] = set()
-
+        batch = [] # each entry is the cache doc of a single image
+        shot_writes = [] # each entry is `had_writes` of a single exp. shot
         async with asyncio.TaskGroup() as tg:
 
-            def schedule_flush(b: list[dict]):
-                t = tg.create_task(_flush(b))
-                inflight.add(t)
-                t.add_done_callback(inflight.discard)
-
-            async def tick_after(tasks: list[asyncio.Task]):
-                if tasks:
-                    await asyncio.gather(*tasks)
-                on_doc_done(True)
+            def flush_update_reset(batch: list[dict], shot_writes: list[bool]):
+                tg.create_task(_mongo_flush_and_tqdm_update(batch, shot_writes))
+                return [], []
 
             while True:
+
                 if batch:
                     try:
-                        entry = await asyncio.wait_for(
-                            cache_queue.get(),
-                            timeout=max(0.0, deadline-loop.time()),
-                        )
+                        doc = await asyncio.wait_for(cache_queue.get(), timeout=max(0.0, deadline-loop.time()))
                     except asyncio.TimeoutError:
-                        schedule_flush(batch)
-                        batch = []
+                        batch, shot_writes = flush_update_reset(batch, shot_writes)
                         continue
                 else:
-                    entry = await cache_queue.get()
+                    doc = await cache_queue.get()
 
-                if entry is None:
-                    if batch:
-                        schedule_flush(batch)
+                if doc is None:
+                    batch, shot_writes = flush_update_reset(batch, shot_writes)
                     break
-                if isinstance(entry, _DocDone):
-                    if entry.had_writes:
-                        if batch:
-                            schedule_flush(batch)
-                            batch = []
-                        tg.create_task(tick_after(list(inflight)))
-                    else:
-                        on_doc_done(False)
+                
+                if isinstance(doc, _DocDone):
+                    shot_writes.append(doc.had_writes)
                     continue
 
-                was_empty = not batch
-                batch.append(entry)
-                if was_empty:
+                if not batch:
                     deadline = loop.time() + opt.cache_writer_batch_timeout
-                elif len(batch) >= opt.cache_writer_batch_size:
-                    schedule_flush(batch)
-                    batch = []
+                
+                batch.append(doc)
+                
+                if len(batch) >= opt.cache_writer_batch_size:
+                    batch, shot_writes = flush_update_reset(batch, shot_writes)
 
     return cache_writer
