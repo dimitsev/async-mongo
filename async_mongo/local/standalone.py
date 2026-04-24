@@ -91,28 +91,28 @@ async def find_and_process(
 
     async def consumer() -> list[dict]:
         tqdm_lock = threading.Lock()
-        try:
-            with tqdm_bar("processing (CPU-limited)", 2, opt.show_consumer_progress) as bar:
+        with tqdm_bar("processing (CPU-limited)", 2, opt.show_consumer_progress) as bar:
 
-                def process_fn_tqdm(doc: dict) -> dict:
-                    result = process_fn(doc)
-                    with tqdm_lock:
-                        bar.update(1)
-                    return result
+            def process_fn_tqdm(doc: dict) -> dict:
+                result = process_fn(doc)
+                with tqdm_lock:
+                    bar.update(1)
+                return result
 
-                futures = []
-                with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
+            with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
+                tasks = []
+                async with asyncio.TaskGroup() as tg:
                     while True:
                         doc = await processing_queue.get()
                         if doc is None:
                             break
-                        futures.append(loop.run_in_executor(executor, process_fn_tqdm, doc))
-                    results = list(await asyncio.gather(*futures))
+                        tasks.append(tg.create_task(loop.run_in_executor(executor, process_fn_tqdm, doc)))
+                results = [t.result() for t in tasks]
+        
+        if opt.use_cache:
+            await cache_queue.put(None)
 
-            return results
-        finally:
-            if opt.use_cache:
-                await cache_queue.put(None)
+        return results
 
     tasks = [producer(), resolver(), consumer()]
 

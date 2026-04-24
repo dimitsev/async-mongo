@@ -191,8 +191,8 @@ class ProcessingService:
                 await loading_queue.put(None)
 
         async def resolver():
-            sem = asyncio.Semaphore(opt.n_semaphore_resolver)
             async with link_resolver(mongo=mongo, opt=opt) as resolve:
+                sem = asyncio.Semaphore(opt.n_semaphore_resolver)
 
                 async def resolve_and_enqueue(doc):
                     async with sem:
@@ -211,28 +211,23 @@ class ProcessingService:
                 await processing_queue.put(None)
 
         async def consumer():
-            try:
-                with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
-                    futures = []
+
+            def process_and_append(doc: dict):
+                blob = pickle.dumps(process_fn(doc))
+                asyncio.run_coroutine_threadsafe(run.stream_queue.put(blob), loop).result()
+                with run.lock:
+                    run.progress["consumer"] += 1
+            
+            with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
+                async with asyncio.TaskGroup() as tg:
                     while True:
                         doc = await processing_queue.get()
                         if doc is None:
                             break
-
-                        def process_and_append(d):
-                            result = process_fn(d)
-                            data = pickle.dumps(result)
-                            asyncio.run_coroutine_threadsafe(
-                                run.stream_queue.put(data), loop
-                            ).result()
-                            with run.lock:
-                                run.progress["consumer"] += 1
-
-                        futures.append(loop.run_in_executor(executor, process_and_append, doc))
-                    await asyncio.gather(*futures)
-            finally:
-                if opt.use_cache:
-                    await cache_queue.put(None)
+                        tg.create_task(loop.run_in_executor(executor, process_and_append, doc))
+            
+            if opt.use_cache:
+                await cache_queue.put(None)
 
         tasks = [producer(), resolver(), consumer()]
 
