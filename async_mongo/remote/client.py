@@ -11,6 +11,20 @@ from tqdm.auto import tqdm
 from ..options import Options
 
 
+class RemoteException(Exception):
+    def __init__(self, info: dict):
+        self.type_name = info["type"]
+        self.module = info["module"]
+        self.remote_args = info["args"]
+        self.attrs = info["attrs"]
+        self.remote_traceback = info["traceback"]
+        attrs_str = f"\nAttributes: {self.attrs}" if self.attrs else ""
+        super().__init__(
+            f"{self.module}.{self.type_name}({', '.join(self.remote_args)}){attrs_str}\n\n"
+            f"Server traceback:\n{self.remote_traceback}"
+        )
+
+
 class MongoStreamerClient:
 
     def __init__(self, opt: Options):
@@ -97,8 +111,8 @@ class MongoStreamerClient:
                             )
                         bar.refresh()
 
-                    if progress["error"]:
-                        raise RuntimeError(f"NAS error: {progress['error']}")
+                    if progress["error"] is not None:
+                        raise RemoteException(progress["error"])
                     if progress["done_processing"]:
                         return
 
@@ -133,16 +147,21 @@ class MongoStreamerClient:
                 loop = asyncio.get_running_loop()
                 futures = []
                 with ThreadPoolExecutor(max_workers=opt.n_threads_client) as executor:
-                    while True:
-                        data = await doc_queue.get()
-                        if data is None:
-                            break
-                        futures.append(loop.run_in_executor(executor, unpickle, data))
-                    return list(await asyncio.gather(*futures))
+                    tasks = []
+                    async with asyncio.TaskGroup() as tg:
+                        while True:
+                            data = await doc_queue.get()
+                            if data is None:
+                                break
+                            tasks.append(tg.create_task(loop.run_in_executor(executor, unpickle, data)))
+                    return [t.result() for t in tasks]
+            
+            async with asyncio.TaskGroup() as tg:
+                tg.create_task(poller())
+                tg.create_task(receiver())
+                parser_task = tg.create_task(parser())
 
-            _, _, results = await asyncio.gather(poller(), receiver(), parser())
-
-        return results
+            return parser_task.result()
 
 
 async def load_remote(

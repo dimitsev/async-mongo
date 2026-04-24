@@ -5,6 +5,7 @@ import pickle
 import signal
 import struct
 import threading
+import traceback
 import typing
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -119,7 +120,13 @@ class ProcessingService:
                     )
             except Exception as e:
                 with run.lock:
-                    run.progress["error"] = str(e)
+                    run.progress["error"] = {
+                        "type": type(e).__name__,
+                        "module": type(e).__module__,
+                        "args": [repr(a) for a in e.args],
+                        "attrs": {k: repr(v) for k, v in vars(e).items()},
+                        "traceback": "".join(traceback.format_exception(e)),
+                    }
             finally:
                 with run.lock:
                     run.progress["done_processing"] = True
