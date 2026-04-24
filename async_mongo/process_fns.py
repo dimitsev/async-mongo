@@ -113,7 +113,7 @@ def get_process_fn(
                 had_writes = True
 
         if cache_sink is not None:
-            cache_sink.doc_done(had_writes)
+            cache_sink.shot_done(had_writes)
 
         doc = {k: v for k, v in doc.items() if keep(k)}
 

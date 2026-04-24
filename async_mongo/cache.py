@@ -7,7 +7,7 @@ from .encoding import mongo_encode_sync
 from .options import Options
 
 
-class _DocDone:
+class _ShotCompleted:
     r"""Sentinel marker pushed onto `cache_queue` after a document's pic_keys
     have all been sunk. Lets `cache_writer` tick a per-document progress bar
     without counting pictures."""
@@ -25,8 +25,8 @@ def get_cache_sink(
     r"""Builds a thread-safe, fire-and-forget `cache_sink(pictures_id, pic_key,
     extracted)` that packages the cache doc and schedules it onto the event
     loop via `call_soon_threadsafe`. Consumer threads never block.
-    The returned callable has a `doc_done(had_writes)` attribute that pushes
-    a per-document completion marker onto the same queue."""
+    The returned callable has a `shot_done(had_writes)` attribute that pushes
+    a per-shot-document completion marker onto the same queue."""
 
     def cache_sink(pictures_id, pic_key: str, extracted: dict) -> None:
         doc = {
@@ -38,10 +38,10 @@ def get_cache_sink(
         }
         loop.call_soon_threadsafe(cache_queue.put_nowait, doc)
 
-    def doc_done(had_writes: bool) -> None:
-        loop.call_soon_threadsafe(cache_queue.put_nowait, _DocDone(had_writes))
+    def shot_done(had_writes: bool) -> None:
+        loop.call_soon_threadsafe(cache_queue.put_nowait, _ShotCompleted(had_writes))
 
-    cache_sink.doc_done = doc_done
+    cache_sink.shot_done = shot_done
 
     return cache_sink
 
@@ -68,51 +68,84 @@ def get_cache_writer(
     cancels the remaining flushes and is re-raised immediately, rather
     than being deferred until `cache_queue` has fully drained.
     
-    Exits normally when `cache_queue` yields `None`."""
+    Exits normally when `cache_queue` yields `None`.
+    
+    Note: Cache docs belonging to a single exp. shot may be distributed
+    across batch boundaries. For these shots, `on_batch_done` may be
+    called too early or too late. If an Exception occurs, the final count
+    of the cache writer's tqdm progress bar will likely be inaccurate
+    (typically only by a few shots)."""
 
     sem = asyncio.Semaphore(opt.n_semaphore_cache_writer)
 
-    async def _mongo_flush_and_tqdm_update(batch: list[dict], shot_writes: list[bool]):
+    async def _mongo_flush_tqdm_update(batch: list[dict], had_writes: list[bool]):
         if batch:
             async with sem:
                 await cache_coll.insert_many(batch)
-        if shot_writes:
-            on_batch_done(shot_writes)
+        if had_writes:
+            on_batch_done(had_writes)
+
+    async def _tqdm_update(had_writes: bool, tasks: list[asyncio.Task]):
+        await asyncio.gather(*tasks)
+        on_batch_done([had_writes])
 
     async def cache_writer():
-        batch = [] # each entry is the cache doc of a single image
-        shot_writes = [] # each entry is `had_writes` of a single exp. shot
+        batch = [] # 1 image per entry
+        had_writes = [] # 1 experimental shot per entry
+
+        # used to manage `_ShotCompleted`-instances that are split across two batches
+        just_flushed = False
+        edge_armed = False
+        old_flush_task = None
+        edge_case = None
+        
         async with asyncio.TaskGroup() as tg:
 
-            def flush_update_reset(batch: list[dict], shot_writes: list[bool]):
-                tg.create_task(_mongo_flush_and_tqdm_update(batch, shot_writes))
-                return [], []
+            def flush_and_reset():
+                nonlocal batch, had_writes, just_flushed, edge_case, old_flush_task
 
+                new_flush_task = tg.create_task(_mongo_flush_tqdm_update(batch, had_writes))
+                batch = []
+                had_writes = []
+
+                if edge_case is not None:
+                    tg.create_task(_tqdm_update(edge_case, [old_flush_task, new_flush_task]))
+                    edge_case = None
+                
+                just_flushed = True
+                old_flush_task = new_flush_task
+            
             while True:
-
+                
                 if batch:
                     try:
                         doc = await asyncio.wait_for(cache_queue.get(), timeout=max(0.0, deadline-loop.time()))
                     except asyncio.TimeoutError:
-                        batch, shot_writes = flush_update_reset(batch, shot_writes)
+                        flush_and_reset()
                         continue
                 else:
                     doc = await cache_queue.get()
 
                 if doc is None:
-                    batch, shot_writes = flush_update_reset(batch, shot_writes)
+                    flush_and_reset()
                     break
                 
-                if isinstance(doc, _DocDone):
-                    shot_writes.append(doc.had_writes)
-                    continue
-
-                if not batch:
-                    deadline = loop.time() + opt.cache_writer_batch_timeout
+                if isinstance(doc, _ShotCompleted):
+                    if edge_armed:
+                        edge_case = doc.had_writes
+                        edge_armed = False
+                    else:
+                        had_writes.append(doc.had_writes)
+                else: # image doc destined for cache collection
+                    if not batch:
+                        deadline = loop.time() + opt.cache_writer_batch_timeout
+                    batch.append(doc)
+                    if just_flushed:
+                        edge_armed = True
                 
-                batch.append(doc)
+                just_flushed = False
                 
                 if len(batch) >= opt.cache_writer_batch_size:
-                    batch, shot_writes = flush_update_reset(batch, shot_writes)
+                    flush_and_reset()
 
     return cache_writer
