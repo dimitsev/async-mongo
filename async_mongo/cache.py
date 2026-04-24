@@ -73,8 +73,7 @@ def get_cache_writer(
     Note: Cache docs belonging to a single exp. shot may be distributed
     across batch boundaries. For these shots, `on_batch_done` may be
     called too early or too late. If an Exception occurs, the final count
-    of the cache writer's tqdm progress bar will likely be inaccurate
-    (typically only by a few shots)."""
+    of the cache writer's tqdm progress bar will likely be inaccurate."""
 
     sem = asyncio.Semaphore(opt.n_semaphore_cache_writer)
 
@@ -90,12 +89,12 @@ def get_cache_writer(
         on_batch_done([had_writes])
 
     async def cache_writer():
-        batch = [] # 1 image per entry
-        had_writes = [] # 1 experimental shot per entry
+        batch: list[dict] = [] # individual images' cache docs
+        had_writes: list[bool] = [] # experimental shots' `had_writes`
 
-        # used to manage `_ShotCompleted`-instances that are split across two batches
+        # management of `_ShotCompleted`-instances whose images are split across two batches
         just_flushed = False
-        edge_armed = False
+        edge_armed = False # set to True if `just_flushed` and 
         old_flush_task = None
         edge_case = None
         
