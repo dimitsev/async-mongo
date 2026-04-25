@@ -73,10 +73,10 @@ class ProcessingService:
             run.stream_claimed = True
 
             while True:
-                data = await run.stream_queue.get()
-                if data is None:
+                doc_pickled = await run.stream_queue.get()
+                if doc_pickled is None:
                     break
-                writer.write(FRAME_HEADER.pack(len(data)) + data)
+                writer.write(FRAME_HEADER.pack(len(doc_pickled)) + doc_pickled)
             await writer.drain()
         finally:
             writer.close()
@@ -201,7 +201,7 @@ class ProcessingService:
             async with link_resolver(mongo=mongo, opt=opt) as resolve:
                 sem = asyncio.Semaphore(opt.n_semaphore_resolver)
 
-                async def resolve_and_enqueue(doc):
+                async def resolve_and_enqueue(doc: dict):
                     async with sem:
                         doc_resolved = await resolve(doc)
                     await processing_queue.put(doc_resolved)
@@ -220,8 +220,8 @@ class ProcessingService:
         async def consumer():
 
             def process_and_append(doc: dict):
-                blob = pickle.dumps(process_fn(doc))
-                asyncio.run_coroutine_threadsafe(run.stream_queue.put(blob), loop).result()
+                doc_pickled = pickle.dumps(process_fn(doc))
+                asyncio.run_coroutine_threadsafe(run.stream_queue.put(doc_pickled), loop).result()
                 with run.lock:
                     run.progress["consumer"] += 1
             

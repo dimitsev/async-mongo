@@ -1,10 +1,10 @@
 import asyncio
+import contextlib
 import dataclasses
 import pickle
 import struct
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
 
 from tqdm.auto import tqdm
 
@@ -92,7 +92,7 @@ class MongoStreamerClient:
                 # unit = " experimental shots",
             )
 
-        with ExitStack() as stack:
+        with contextlib.ExitStack() as stack:
             bars = {
                 worker_name: stack.enter_context(tqdm_bar(f"{server_prefix}{desc}", i, enabled))
                 for i, (worker_name, (desc, enabled)) in enumerate(run_config["bar_descriptions"].items())
@@ -102,6 +102,7 @@ class MongoStreamerClient:
             async def poller():
                 while True:
                     progress = await self.rpc_client.get_progress(run_id)
+
                     for worker_name, bar in bars.items():
                         bar.n = progress[worker_name]
                         if worker_name in bar_postfix_keys:
@@ -113,6 +114,7 @@ class MongoStreamerClient:
 
                     if progress["error"] is not None:
                         raise RemoteException(progress["error"])
+                    
                     if progress["done_processing"]:
                         return
 
@@ -123,8 +125,8 @@ class MongoStreamerClient:
                     while True:
                         header = await stream_reader.readexactly(frame_header.size)
                         length = frame_header.unpack(header)[0]
-                        data = await stream_reader.readexactly(length)
-                        await doc_queue.put(data)
+                        doc_pickled = await stream_reader.readexactly(length)
+                        await doc_queue.put(doc_pickled)
                 except asyncio.IncompleteReadError as e:
                     if e.partial:
                         raise ConnectionError(
@@ -138,22 +140,22 @@ class MongoStreamerClient:
             async def parser():
                 tqdm_lock = threading.Lock()
 
-                def unpickle(data):
-                    result = pickle.loads(data)
+                def unpickle(doc_pickled: bytes) -> dict:
+                    doc = pickle.loads(doc_pickled)
                     with tqdm_lock:
                         transfer_bar.update(1)
-                    return result
+                    return doc
 
                 loop = asyncio.get_running_loop()
-                futures = []
+
                 with ThreadPoolExecutor(max_workers=opt.n_threads_client) as executor:
                     tasks = []
                     async with asyncio.TaskGroup() as tg:
                         while True:
-                            data = await doc_queue.get()
-                            if data is None:
+                            doc_pickled = await doc_queue.get()
+                            if doc_pickled is None:
                                 break
-                            tasks.append(tg.create_task(loop.run_in_executor(executor, unpickle, data)))
+                            tasks.append(tg.create_task(loop.run_in_executor(executor, unpickle, doc_pickled)))
                     return [t.result() for t in tasks]
             
             async with asyncio.TaskGroup() as tg:

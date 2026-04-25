@@ -74,7 +74,7 @@ async def find_and_process(
         with tqdm_bar("pictures (network-limited)", 1, opt.show_resolver_progress) as bar:
             async with link_resolver(mongo=mongo, opt=opt) as resolve:
 
-                async def resolve_and_enqueue(doc):
+                async def resolve_and_enqueue(doc: dict):
                     async with sem:
                         doc_resolved = await resolve(doc)
                     await processing_queue.put(doc_resolved)
@@ -94,10 +94,10 @@ async def find_and_process(
         with tqdm_bar("processing (CPU-limited)", 2, opt.show_consumer_progress) as bar:
 
             def process_fn_tqdm(doc: dict) -> dict:
-                result = process_fn(doc)
+                doc_processed = process_fn(doc)
                 with tqdm_lock:
                     bar.update(1)
-                return result
+                return doc_processed
 
             with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
                 tasks = []
@@ -109,10 +109,10 @@ async def find_and_process(
                         tasks.append(tg.create_task(loop.run_in_executor(executor, process_fn_tqdm, doc)))
                 results = [t.result() for t in tasks]
         
-        if opt.use_cache:
-            await cache_queue.put(None)
+            if opt.use_cache:
+                await cache_queue.put(None)
 
-        return results
+            return results
     
     if opt.use_cache:
         async def cacher():
@@ -125,13 +125,14 @@ async def find_and_process(
                     counts["already_present"] += n_total-n_new
                     bar.set_postfix(**counts, refresh=False)
                     bar.update(n_total)
-                await get_cache_writer(
+                cache_writer = get_cache_writer(
                     loop = loop,
                     cache_queue = cache_queue,
                     cache_coll = cache_coll,
                     opt = opt,
                     on_batch_done = on_batch_done,
                 )
+                await cache_writer()
     
     async with asyncio.TaskGroup() as tg:
         tg.create_task(producer())
