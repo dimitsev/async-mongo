@@ -1,0 +1,36 @@
+services:
+  async-mongo-server:
+    build: .
+    image: async-mongo-server:py3.14
+    container_name: async-mongo-server
+    restart: unless-stopped
+
+    # Host networking so the server can reach the mongo containers on
+    # 10.0.0.10 / 10.0.0.11 with no NAT hop.
+    network_mode: host
+
+    environment:
+      # Persist numba's JIT cache so warmup happens once across
+      # restarts. The path is inside the bind mount, so the cache
+      # lives on the host at docker/numba-cache/ — gitignore it.
+      NUMBA_CACHE_DIR: "/workspace/async-mongo/docker/numba-cache"
+
+    volumes:
+      # Bind-mount the repo root (one level up from this compose.yml)
+      # into the container. Source edits are visible immediately, in
+      # both directions.
+      - ../:/workspace/async-mongo
+
+    # Start command. The `>` is YAML folded-block syntax — newlines
+    # become spaces, so the shell sees one line. Steps:
+    #   1. pip install -e . --no-deps re-registers the editable install
+    #      and the async-mongo-serve console-script entry point. Fast,
+    #      because all heavy deps are already in the image. Necessary
+    #      on every container start because the metadata lives in the
+    #      image's site-packages and is wiped on --force-recreate.
+    #   2. exec replaces the shell process with async-mongo-serve so
+    #      it runs as PID 1 and signals (e.g. SIGTERM from
+    #      `docker compose stop`) reach it directly.
+    command: >
+      sh -c "pip install --no-cache-dir --no-deps -e . > /dev/null
+      && exec async-mongo-serve"
