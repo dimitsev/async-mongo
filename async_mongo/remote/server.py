@@ -145,6 +145,15 @@ class ProcessingService:
     ) -> dict:
 
         opt = Options(**opts)
+
+        allowed_extract_fns = ["tweezers"]
+
+        if opt.extract_fn_factory not in allowed_extract_fns:
+            raise ValueError(f"`load_remote()` supports only `opt.extract_fn_factory in {allowed_extract_fns}`. Use `load_local()`.")
+        
+        if extract_fn_kwargs.get("keep_pictures", False):
+            raise ValueError(f"`load_remote()` supports only `extract_fn_kwargs[\"keep_pictures\"]=False`. Use `load_local()`.")
+
         extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
 
         run = Run(
