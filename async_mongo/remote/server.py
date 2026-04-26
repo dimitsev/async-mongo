@@ -23,7 +23,7 @@ from ..cache import get_cache_sink, get_cache_writer
 FRAME_HEADER_FORMAT = "!I"
 FRAME_HEADER = struct.Struct(FRAME_HEADER_FORMAT)
 
-CLIENT_INACTIVITY_TIMEOUT = 2.0  # seconds; after this much client silence the run is aborted
+CLIENT_INACTIVITY_TIMEOUT = 2.0  # seconds; activity is measured by `get_progress`
 
 
 def _new_progress() -> dict:
@@ -41,14 +41,19 @@ def _new_progress() -> dict:
 
 @dataclass
 class Run:
+    ### run-time ###
     run_id: str
     lock: threading.Lock
     progress: dict
     stream_queue: asyncio.Queue
     stream_claimed: bool = False
+    transfer_buffer_size: int | None = None
+    ### for cancellation via `_watchdog` ###
+    stream_writer: asyncio.StreamWriter | None = None
     task: asyncio.Task | None = None
     last_client_activity: float = field(default_factory=time.monotonic)
     client_active: bool = True
+    stream_open: bool = False
 
 
 class ProcessingService:
@@ -76,16 +81,24 @@ class ProcessingService:
             if run is None or run.stream_claimed:
                 return
             run.stream_claimed = True
+            run.stream_open = True
+            run.stream_writer = writer
+
+            writer.transport.set_write_buffer_limits(
+                high = run.transfer_buffer_size,
+                low = run.transfer_buffer_size,
+            )
 
             while run.client_active:
                 doc_pickled = await run.stream_queue.get()
                 if doc_pickled is None:
                     break
                 writer.write(FRAME_HEADER.pack(len(doc_pickled)) + doc_pickled)
-            await writer.drain()
+                await writer.drain() # blocks until asyncio buffer size < `run.transfer_buffer_size`
         finally:
             writer.close()
-            await writer.wait_closed()
+            await writer.wait_closed() # wait for TCP connection to close (= all data reaches client)
+            run.stream_open = False
 
 
     def get_progress(self, run_id: str) -> dict:
@@ -107,14 +120,21 @@ class ProcessingService:
         while (time_until_cancel := run.last_client_activity + CLIENT_INACTIVITY_TIMEOUT - time.monotonic()) > 0:
             await asyncio.sleep(max(0.1, time_until_cancel))
         
+        run.client_active = False
+        
         if not run.task.done():
-            run.client_active = False
             run.task.cancel()
             while not run.task.done():
                 try:
                     await asyncio.wait_for(run.stream_queue.get(), timeout=0.5)
+                    # consumer threads stuck on `run.stream_queue.put()`
+                    # block post-cancellation task clean-up
                 except asyncio.TimeoutError:
                     pass
+        
+        if run.stream_open:
+            run.stream_writer.transport.abort()
+            # unblocks `await writer.[...]` in `_handle_stream`
 
 
     def start(
@@ -129,9 +149,10 @@ class ProcessingService:
 
         run = Run(
             run_id = self._new_run_id(),
+            lock = threading.Lock(),
             progress = _new_progress(),
             stream_queue = asyncio.Queue(maxsize=opt.stream_queue_size),
-            lock = threading.Lock(),
+            transfer_buffer_size = opt.transfer_buffer_size,
         )
         self._runs[run.run_id] = run
 

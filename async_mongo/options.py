@@ -103,10 +103,11 @@ class Options:
     n_semaphore_cache_writer: int = 4 # batch-writes to cache_collection
     n_threads_client: int = 1 # [ONLY REMOTE] threads read out TCP connection
 
-    ### maximum numbers of docs to keep in memory simultaneously ###
-    loading_queue_size: int = 0 # from doc_collection (0 means unlimited)
-    processing_queue_size: int = 1000 # from pic_collection and cache_collection
-    stream_queue_size: int = 1000 # [ONLY REMOTE] final results, streamed to client via TCP connection
+    ### limits on memory usage (0 means unlimited) ###
+    loading_queue_size: int = 0 # in documents, from doc_collection
+    processing_queue_size: int = 1000 # in documents, from pic_collection and cache_collection
+    stream_queue_size: int = 1000 # [ONLY REMOTE] in documents, final results
+    transfer_buffer_size: int = 10 * 1024**2 # [ONLY REMOTE] in Bytes, streamed to client via TCP connection
 
     ### cache writer batching ###
     cache_writer_batch_size: int = 100 # in pictures, triggers a mongo `insert_many` when reached
