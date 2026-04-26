@@ -41,14 +41,15 @@ def _new_progress() -> dict:
 
 @dataclass
 class Run:
-    ### run-time ###
+    
     run_id: str
     lock: threading.Lock
     progress: dict
     stream_queue: asyncio.Queue
     stream_claimed: bool = False
     transfer_buffer_size: int | None = None
-    ### for cancellation via `_run_aborter` ###
+
+    ### for cancellation via `_aborter` ###
     stream_writer: asyncio.StreamWriter | None = None
     task: asyncio.Task | None = None
     last_client_activity: float = field(default_factory=time.monotonic)
@@ -114,7 +115,7 @@ class ProcessingService:
             return dict(run.progress)
 
 
-    async def _run_aborter(self, run: Run):
+    async def _aborter(self, run: Run):
 
         while (time_until_cancel := run.last_client_activity + CLIENT_INACTIVITY_TIMEOUT - time.monotonic()) > 0:
             await asyncio.sleep(max(0.1, time_until_cancel))
@@ -180,7 +181,7 @@ class ProcessingService:
                 self._loop.call_later(60, self._runs.pop, run.run_id, None) # in seconds
 
         run.task = self._loop.create_task(_run())
-        self._loop.create_task(self._run_aborter(run))
+        self._loop.create_task(self._aborter(run))
 
         bar_descriptions = {
             "producer": ("exp. shots (network)", opt.show_producer_progress),
