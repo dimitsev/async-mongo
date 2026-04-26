@@ -152,9 +152,18 @@ async def load_local(
     opt: Options,
     extract_fn_kwargs: dict,
     find_kwargs: dict,
+    mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient = None,
 ) -> list[dict]:
 
-    async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.mongo_host, opt.mongo_port) as mongo:
+    if mongo is None:
+        async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.mongo_host, opt.mongo_port) as mongo:
+            return await find_and_process(
+                mongo = mongo,
+                opt = opt,
+                extract_fn_kwargs = extract_fn_kwargs,
+                find_kwargs = find_kwargs,
+            )
+    else:
         return await find_and_process(
             mongo = mongo,
             opt = opt,
