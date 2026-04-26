@@ -23,7 +23,7 @@ from ..cache import get_cache_sink, get_cache_writer
 FRAME_HEADER_FORMAT = "!I"
 FRAME_HEADER = struct.Struct(FRAME_HEADER_FORMAT)
 
-INACTIVITY_TIMEOUT = 2.0  # seconds; after this much client silence the run is aborted
+CLIENT_INACTIVITY_TIMEOUT = 2.0  # seconds; after this much client silence the run is aborted
 
 
 def _new_progress() -> dict:
@@ -105,8 +105,11 @@ class ProcessingService:
         `ThreadPoolExecutor` can complete — otherwise the executor's
         `shutdown(wait=True)` would hang and the run would never unwind."""
 
-        while INACTIVITY_TIMEOUT > (idle_duration := time.monotonic()-run.last_activity):
-            await asyncio.sleep(max(0.1, INACTIVITY_TIMEOUT-idle_duration))
+        while True:
+            time_until_cancel = run.last_activity + CLIENT_INACTIVITY_TIMEOUT - time.monotonic()
+            if time_until_cancel < 0 or run.task.done():
+                break
+            await asyncio.sleep(max(0.1, time_until_cancel))
         
         if not run.task.done():
             run.client_active = False
