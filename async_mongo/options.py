@@ -97,10 +97,10 @@ class Options:
     process_fn: typing.Callable | None = None # [ONLY LOCAL] overrides `get_process_fn(...)`
 
     ### maximum numbers of concurrent calls ###
-    n_semaphore_resolver: int = 128 # fetches from pic_collection and cache_collection
+    n_semaphore_resolver: int = 16 # fetches from pic_collection and cache_collection
     n_threads_consumer: int | None = None # threads execute process_fn, defaults to `psutil.cpu_count(logical=False) - 1`
-    n_semaphore_cache_writer: int = 128 # batch-writes to cache_collection
-    n_threads_client: int = 1 # [ONLY REMOTE] threads read out TCP connection
+    n_semaphore_cache_writer: int = 16 # batch-writes to cache_collection
+    n_threads_client: int | None = 1 # [ONLY REMOTE] threads read out TCP connection, defaults to `psutil.cpu_count(logical=False) - 1`
 
     ### maximum numbers of docs to keep in memory simultaneously ###
     loading_queue_size: int = 0 # from doc_collection (0 means unlimited)
