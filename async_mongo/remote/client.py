@@ -69,30 +69,30 @@ class MongoStreamerClient:
 
         # wait for n_docs to be known
         while True:
-            p = await self.rpc_client.get_progress(run_config["run_id"])
-            if p["n_docs"] > 0 or p["done_processing"]:
+            progress = await self.rpc_client.get_progress(run_config["run_id"])
+            if progress["n_docs"] > 0 or progress["done_processing"]:
                 break
             await asyncio.sleep(0.1)
 
-        n_docs = p["n_docs"]
-        doc_queue = asyncio.Queue()
-        server_prefix = f"[{opt.rpc_host}:{opt.rpc_port}] "
-        
-        run_id = run_config["run_id"]
-        bar_postfix_keys = run_config["bar_postfix_keys"]
-        frame_header = struct.Struct(run_config["frame_header_format"])
-
         def tqdm_bar(desc: str, pos: int, enable: bool):
             return tqdm(
-                total = n_docs,
+                total = progress["n_docs"],
                 desc = desc,
                 position = pos,
                 leave = True,
                 disable = not enable,
                 # unit = " experimental shots",
             )
+        
+        run_id = run_config["run_id"]
+        bar_postfix_keys = run_config["bar_postfix_keys"]
+        frame_header = struct.Struct(run_config["frame_header_format"])
+        
+        doc_queue = asyncio.Queue()
+        receiver_done = asyncio.Event()
 
         with contextlib.ExitStack() as stack:
+            server_prefix = f"[{opt.rpc_host}:{opt.rpc_port}] "
             bars = {
                 worker_name: stack.enter_context(tqdm_bar(f"{server_prefix}{desc}", i, enabled))
                 for i, (worker_name, (desc, enabled)) in enumerate(run_config["bar_descriptions"].items())
@@ -100,7 +100,7 @@ class MongoStreamerClient:
             transfer_bar = stack.enter_context(tqdm_bar("[localhost] transfer (docs)", len(bars), opt.show_transfer_progress))
 
             async def poller():
-                while True:
+                while not receiver_done.is_set():
                     progress = await self.rpc_client.get_progress(run_id)
 
                     for worker_name, bar in bars.items():
@@ -115,10 +115,11 @@ class MongoStreamerClient:
                     if progress["error"] is not None:
                         raise RemoteException(progress["error"])
                     
-                    if progress["done_processing"]:
-                        return
-
-                    await asyncio.sleep(opt.progress_interval)
+                    try:
+                        await asyncio.wait_for(receiver_done.wait(), timeout=opt.progress_interval)
+                    except asyncio.TimeoutError:
+                        pass
+                assert progress["done_processing"], progress
 
             async def receiver():
                 try:
@@ -129,13 +130,12 @@ class MongoStreamerClient:
                         await doc_queue.put(doc_pickled)
                 except asyncio.IncompleteReadError as e:
                     if e.partial:
-                        raise ConnectionError(
-                            f"Server connection lost mid-frame ({len(e.partial)} trailing bytes)"
-                        )
+                        raise ConnectionError(f"server connection lost mid-frame ({len(e.partial)} trailing bytes)")
                 finally:
                     await doc_queue.put(None)
                     stream_writer.close()
                     await stream_writer.wait_closed()
+                    receiver_done.set()
 
             async def parser():
                 tqdm_lock = threading.Lock()
