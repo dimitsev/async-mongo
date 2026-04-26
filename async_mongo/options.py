@@ -79,18 +79,19 @@ class Options:
     rpc_port: int = 5000 # [ONLY REMOTE]
     stream_port: int = 5001 # [ONLY REMOTE] for TCP-streaming of results which bypasses pyon
 
+    ### `get_link_resolver` arguments (ignored if `link_resolver` is provided) ###
+    tweezer_pic_camera: typing.Literal["all", "bottom", "top"] = "all" # **only** this camera's pictures are kept
+    tweezer_pic_exclude: dict[str, list[int]] = field(default_factory=lambda: {"bottom": [], "top": []}) # these pictures never leave the Mongo server
+    tweezer_pic_include: dict[str, list[int]] = field(default_factory=lambda: {"bottom": [], "top": []}) # **only** these pictures leave the Mongo server
+    # You can give numbers that don't exist in the database; they have no effect.
+
     ### `extract_fn` arguments ###
     extract_fn_factory: typing.Callable | typing.Literal["dummy", "roi", "tweezers"] = "tweezers"
 
-    ### `get_link_resolver` arguments (ignored if `link_resolver` is provided) ###
-    tweezer_pic_camera: typing.Literal["all", "bottom", "top"] = "all"
-    tweezer_pic_exclude: dict[str, list[int]] = field(default_factory=lambda: {"bottom": [], "top": []})
-    tweezer_pic_include: dict[str, list[int]] = field(default_factory=lambda: {"bottom": [], "top": []})
-
     ### `get_process_fn` arguments (ignored if `process_fn` is provided) ###
-    toss_keys: list[str] = field(default_factory=lambda: [])
-    keep_keys: list[str] = field(default_factory=lambda: [])
-    record_processing_time: bool = False
+    toss_keys: list[str] = field(default_factory=lambda: []) # these keys are deleted; accepts regex
+    keep_keys: list[str] = field(default_factory=lambda: []) # **only** these keys are kept; accepts regex
+    record_processing_time: bool = False # adds dict key with `process_fn`-duration of each document in seconds
 
     ### user overrides ###
     link_resolver: typing.Literal["dummy"] | typing.Callable | type | None = None # [ONLY LOCAL] overrides `get_link_resolver(...)`
