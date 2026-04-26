@@ -105,10 +105,7 @@ class ProcessingService:
         `ThreadPoolExecutor` can complete — otherwise the executor's
         `shutdown(wait=True)` would hang and the run would never unwind."""
 
-        while True:
-            time_until_cancel = run.last_activity + CLIENT_INACTIVITY_TIMEOUT - time.monotonic()
-            if time_until_cancel < 0 or run.task.done():
-                break
+        while (time_until_cancel := run.last_activity + CLIENT_INACTIVITY_TIMEOUT - time.monotonic()) > 0:
             await asyncio.sleep(max(0.1, time_until_cancel))
         
         if not run.task.done():
