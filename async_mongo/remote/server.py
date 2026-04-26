@@ -77,9 +77,8 @@ class ProcessingService:
                 return
             run.stream_claimed = True
 
-            while True:
+            while time.monotonic()-run.last_activity < INACTIVITY_TIMEOUT:
                 doc_pickled = await run.stream_queue.get()
-                run.last_activity = time.monotonic()
                 if doc_pickled is None:
                     break
                 writer.write(FRAME_HEADER.pack(len(doc_pickled)) + doc_pickled)
@@ -106,31 +105,24 @@ class ProcessingService:
         `shutdown(wait=True)` would hang and the run would never unwind."""
 
         while not run.task.done():
-            idle = time.monotonic() - run.last_activity
-            if idle < timeout:
-                await asyncio.sleep(max(0.1, timeout - idle))
+
+            idle_duration = time.monotonic() - run.last_activity
+
+            if idle_duration < timeout:
+                await asyncio.sleep(max(0.1, timeout - idle_duration))
                 continue
 
             run.task.cancel()
+
             while not run.task.done():
                 try:
                     await asyncio.wait_for(run.stream_queue.get(), timeout=0.5)
                 except asyncio.TimeoutError:
                     pass
 
-            with run.lock:
-                if run.progress["error"] is None:
-                    run.progress["error"] = {
-                        "type": "TimeoutError",
-                        "module": "builtins",
-                        "args": [repr(f"aborted after {timeout:.0f}s of client inactivity")],
-                        "attrs": {},
-                        "traceback": "",
-                    }
             # In case our drain swallowed the sentinel placed by `_run()`'s
             # finally block, put another so any active stream handler can exit.
             await run.stream_queue.put(None)
-            return
 
 
     def start(
