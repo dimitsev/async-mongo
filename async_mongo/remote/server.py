@@ -48,7 +48,7 @@ class Run:
     stream_queue: asyncio.Queue
     stream_claimed: bool = False
     transfer_buffer_size: int | None = None
-    ### for cancellation via `_watchdog` ###
+    ### for cancellation via `_run_aborter` ###
     stream_writer: asyncio.StreamWriter | None = None
     task: asyncio.Task | None = None
     last_client_activity: float = field(default_factory=time.monotonic)
@@ -71,10 +71,16 @@ class ProcessingService:
                 return run_id
 
 
-    async def _handle_stream(self, reader, writer):
+    async def _handle_stream(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ):
+
         """Streams length-prefixed pickled docs to one client. The client
         must write its run_id (`self._n_bytes_run_id` ASCII bytes) first
         so we know which run's queue to drain."""
+
         try:
             run_id = (await reader.readexactly(self._n_bytes_run_id)).decode("ascii")
             run = self._runs.get(run_id)
@@ -108,14 +114,7 @@ class ProcessingService:
             return dict(run.progress)
 
 
-    async def _watchdog(self, run: Run):
-
-        r"""Aborts the run after `timeout` seconds without any client activity
-        (no `get_progress` call and no stream read). After cancelling the run
-        task, drains `stream_queue` until the task is done so that worker
-        threads blocked on `stream_queue.put(...)` from inside the consumer's
-        `ThreadPoolExecutor` can complete — otherwise the executor's
-        `shutdown(wait=True)` would hang and the run would never unwind."""
+    async def _run_aborter(self, run: Run):
 
         while (time_until_cancel := run.last_client_activity + CLIENT_INACTIVITY_TIMEOUT - time.monotonic()) > 0:
             await asyncio.sleep(max(0.1, time_until_cancel))
@@ -128,7 +127,7 @@ class ProcessingService:
                 try:
                     await asyncio.wait_for(run.stream_queue.get(), timeout=0.5)
                     # consumer threads stuck on `run.stream_queue.put()`
-                    # block post-cancellation task clean-up
+                    # block ThreadPoolExecutor's `shutdown(wait=True)`
                 except asyncio.TimeoutError:
                     pass
         
@@ -181,7 +180,7 @@ class ProcessingService:
                 self._loop.call_later(60, self._runs.pop, run.run_id, None) # in seconds
 
         run.task = self._loop.create_task(_run())
-        self._loop.create_task(self._watchdog(run))
+        self._loop.create_task(self._run_aborter(run))
 
         bar_descriptions = {
             "producer": ("exp. shots (network)", opt.show_producer_progress),
