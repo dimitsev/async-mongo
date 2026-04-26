@@ -97,10 +97,11 @@ class Options:
     process_fn: typing.Callable | None = None # [ONLY LOCAL] overrides `get_process_fn(...)`
 
     ### maximum numbers of concurrent calls ###
-    n_semaphore_resolver: int = 16 # fetches from pic_collection and cache_collection
-    n_threads_consumer: int | None = None # threads execute process_fn, defaults to `psutil.cpu_count(logical=False) - 1`
-    n_semaphore_cache_writer: int = 16 # batch-writes to cache_collection
-    n_threads_client: int | None = 1 # [ONLY REMOTE] threads read out TCP connection, defaults to `psutil.cpu_count(logical=False) - 1`
+    # default values were tested to be best on 6 CPU cores and 10 Gbit/s link to NAS
+    n_semaphore_resolver: int = 4 # fetches from pic_collection and cache_collection
+    n_threads_consumer: int = 1 # threads execute process_fn
+    n_semaphore_cache_writer: int = 4 # batch-writes to cache_collection
+    n_threads_client: int = 1 # [ONLY REMOTE] threads read out TCP connection
 
     ### maximum numbers of docs to keep in memory simultaneously ###
     loading_queue_size: int = 0 # from doc_collection (0 means unlimited)
@@ -144,9 +145,6 @@ class Options:
         (and on `extract_fn_kwargs`), and returns the resolved
         `extract_fn_factory` callable. Called once at the start of each
         pipeline run. Idempotent for unchanged inputs."""
-
-        if self.n_threads_consumer is None:
-            self.n_threads_consumer = psutil.cpu_count(logical=False) - 1
 
         extract_fn_factory = self.extract_fn_factory
         if not callable(extract_fn_factory):
