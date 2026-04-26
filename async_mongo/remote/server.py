@@ -23,7 +23,7 @@ from ..cache import get_cache_sink, get_cache_writer
 FRAME_HEADER_FORMAT = "!I"
 FRAME_HEADER = struct.Struct(FRAME_HEADER_FORMAT)
 
-INACTIVITY_TIMEOUT = 60.0  # seconds; after this much client silence the run is aborted
+INACTIVITY_TIMEOUT = 2.0  # seconds; after this much client silence the run is aborted
 
 
 def _new_progress() -> dict:
@@ -43,12 +43,13 @@ def _new_progress() -> dict:
 @dataclass
 class Run:
     run_id: str
+    lock: threading.Lock
     progress: dict
     stream_queue: asyncio.Queue
-    lock: threading.Lock
+    stream_claimed: bool = False
     task: asyncio.Task | None = None
     last_activity: float = field(default_factory=time.monotonic)
-    stream_claimed: bool = False
+    client_active: bool = True
 
 
 class ProcessingService:
@@ -77,7 +78,7 @@ class ProcessingService:
                 return
             run.stream_claimed = True
 
-            while time.monotonic()-run.last_activity < INACTIVITY_TIMEOUT:
+            while run.client_active:
                 doc_pickled = await run.stream_queue.get()
                 if doc_pickled is None:
                     break
@@ -95,7 +96,7 @@ class ProcessingService:
             return dict(run.progress)
 
 
-    async def _watchdog(self, run: Run, timeout: float=INACTIVITY_TIMEOUT):
+    async def _watchdog(self, run: Run):
 
         r"""Aborts the run after `timeout` seconds without any client activity
         (no `get_progress` call and no stream read). After cancelling the run
@@ -104,25 +105,17 @@ class ProcessingService:
         `ThreadPoolExecutor` can complete — otherwise the executor's
         `shutdown(wait=True)` would hang and the run would never unwind."""
 
-        while not run.task.done():
-
-            idle_duration = time.monotonic() - run.last_activity
-
-            if idle_duration < timeout:
-                await asyncio.sleep(max(0.1, timeout - idle_duration))
-                continue
-
+        while INACTIVITY_TIMEOUT > (idle_duration := time.monotonic()-run.last_activity):
+            await asyncio.sleep(max(0.1, INACTIVITY_TIMEOUT-idle_duration))
+        
+        if not run.task.done():
+            run.client_active = False
             run.task.cancel()
-
             while not run.task.done():
                 try:
                     await asyncio.wait_for(run.stream_queue.get(), timeout=0.5)
                 except asyncio.TimeoutError:
                     pass
-
-            # In case our drain swallowed the sentinel placed by `_run()`'s
-            # finally block, put another so any active stream handler can exit.
-            await run.stream_queue.put(None)
 
 
     def start(
