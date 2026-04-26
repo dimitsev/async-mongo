@@ -28,14 +28,13 @@ CLIENT_INACTIVITY_TIMEOUT = 2.0  # seconds; after this much client silence the r
 
 def _new_progress() -> dict:
     return {
-        "n_docs": 0,
+        "n_docs": None,
         "producer": 0,
         "resolver": 0,
         "consumer": 0,
         "cache_writer": 0,
         "newly_written": 0,
         "already_present": 0,
-        "done_processing": False,
         "error": None,
     }
 
@@ -48,7 +47,7 @@ class Run:
     stream_queue: asyncio.Queue
     stream_claimed: bool = False
     task: asyncio.Task | None = None
-    last_activity: float = field(default_factory=time.monotonic)
+    last_client_activity: float = field(default_factory=time.monotonic)
     client_active: bool = True
 
 
@@ -91,7 +90,7 @@ class ProcessingService:
 
     def get_progress(self, run_id: str) -> dict:
         run = self._runs[run_id]
-        run.last_activity = time.monotonic()
+        run.last_client_activity = time.monotonic()
         with run.lock:
             return dict(run.progress)
 
@@ -105,7 +104,7 @@ class ProcessingService:
         `ThreadPoolExecutor` can complete — otherwise the executor's
         `shutdown(wait=True)` would hang and the run would never unwind."""
 
-        while (time_until_cancel := run.last_activity + CLIENT_INACTIVITY_TIMEOUT - time.monotonic()) > 0:
+        while (time_until_cancel := run.last_client_activity + CLIENT_INACTIVITY_TIMEOUT - time.monotonic()) > 0:
             await asyncio.sleep(max(0.1, time_until_cancel))
         
         if not run.task.done():
@@ -157,12 +156,8 @@ class ProcessingService:
                         "traceback": "".join(traceback.format_exception(e)),
                     }
             finally:
-                with run.lock:
-                    run.progress["done_processing"] = True
                 await run.stream_queue.put(None)
-                # 60s grace window so the client's final get_progress() still
-                # resolves before the Run is evicted
-                self._loop.call_later(60, self._runs.pop, run.run_id, None)
+                self._loop.call_later(60, self._runs.pop, run.run_id, None) # in seconds
 
         run.task = self._loop.create_task(_run())
         self._loop.create_task(self._watchdog(run))

@@ -12,6 +12,7 @@ from ..options import Options
 
 
 class RemoteException(Exception):
+
     def __init__(self, info: dict):
         self.type_name = info["type"]
         self.module = info["module"]
@@ -70,7 +71,7 @@ class MongoStreamerClient:
         # wait for n_docs to be known
         while True:
             progress = await self.rpc_client.get_progress(run_config["run_id"])
-            if progress["n_docs"] > 0 or progress["done_processing"]:
+            if progress["n_docs"] is not None or progress["error"] is not None:
                 break
             await asyncio.sleep(0.1)
 
@@ -119,7 +120,6 @@ class MongoStreamerClient:
                         await asyncio.wait_for(receiver_done.wait(), timeout=opt.progress_interval)
                     except asyncio.TimeoutError:
                         pass
-                assert progress["done_processing"], progress
 
             async def receiver():
                 try:
