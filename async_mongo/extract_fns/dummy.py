@@ -1,7 +1,7 @@
 import typing
 
 
-def get_extract_dummy() -> typing.Callable:
+def get_extract_dummy(*args, **kwargs) -> typing.Callable:
 
     def matches(key: str) -> tuple[bool, dict]:
         return False, {}

@@ -149,13 +149,17 @@ class MongoStreamerClient:
                 loop = asyncio.get_running_loop()
 
                 with ThreadPoolExecutor(max_workers=opt.n_threads_client) as executor:
+                
+                    async def run_in_thread(doc_pickled: bytes) -> dict:
+                        return await loop.run_in_executor(executor, unpickle, doc_pickled)
+                    
                     tasks = []
                     async with asyncio.TaskGroup() as tg:
                         while True:
                             doc_pickled = await doc_queue.get()
                             if doc_pickled is None:
                                 break
-                            tasks.append(tg.create_task(loop.run_in_executor(executor, unpickle, doc_pickled)))
+                            tasks.append(tg.create_task(run_in_thread(doc_pickled)))
                     return [t.result() for t in tasks]
             
             async with asyncio.TaskGroup() as tg:

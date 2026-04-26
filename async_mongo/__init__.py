@@ -11,5 +11,3 @@ from .options import Options
 from .local.standalone import load_local, find_and_process
 from .remote.client import load_remote, MongoStreamerClient
 from .remote.server import serve
-
-from .legacy import _get_encoded

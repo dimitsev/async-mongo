@@ -100,13 +100,17 @@ async def find_and_process(
                 return doc_processed
 
             with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
+                
+                async def run_in_thread(doc: dict) -> dict:
+                    return await loop.run_in_executor(executor, process_fn_tqdm, doc)
+
                 tasks = []
                 async with asyncio.TaskGroup() as tg:
                     while True:
                         doc = await processing_queue.get()
                         if doc is None:
                             break
-                        tasks.append(tg.create_task(loop.run_in_executor(executor, process_fn_tqdm, doc)))
+                        tasks.append(tg.create_task(run_in_thread(doc)))
                 results = [t.result() for t in tasks]
         
             if opt.use_cache:

@@ -226,12 +226,16 @@ class ProcessingService:
                     run.progress["consumer"] += 1
             
             with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
+                
+                async def run_in_thread(doc: dict):
+                    await loop.run_in_executor(executor, process_and_append, doc)
+                
                 async with asyncio.TaskGroup() as tg:
                     while True:
                         doc = await processing_queue.get()
                         if doc is None:
                             break
-                        tg.create_task(loop.run_in_executor(executor, process_and_append, doc))
+                        tg.create_task(run_in_thread(doc))
             
             if opt.use_cache:
                 await cache_queue.put(None)
