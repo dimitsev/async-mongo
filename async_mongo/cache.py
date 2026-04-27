@@ -27,6 +27,53 @@ def get_extract_CacheError(*args, **kwargs) -> typing.Callable:
     return extract_fn
 
 
+class _ShotCompleted:
+
+    r"""Sentinel marker pushed onto `cache_queue` after a document's pic_keys
+    have all been sunk. Lets `cache_writer` tick a per-document progress bar
+    without counting pictures."""
+    
+    __slots__ = ("had_writes",)
+    
+    def __init__(self, had_writes: bool):
+        self.had_writes = had_writes
+
+
+def get_cache_sink(
+    loop: asyncio.AbstractEventLoop,
+    cache_queue: asyncio.Queue,
+    opt: Options, # reads `extract_hash` off `opt`
+) -> typing.Callable:
+
+    r"""Builds a thread-safe, fire-and-forget `cache_sink(pictures_id, pic_key,
+    extracted)` that packages the cache doc and schedules it onto the event
+    loop via `call_soon_threadsafe`. Consumer threads never block.
+    The returned callable has a `shot_done(had_writes)` attribute that pushes
+    a per-shot-document completion marker onto the same queue."""
+
+    def cache_sink(
+        pictures_id: bson.objectid.ObjectId,
+        pic_key: str,
+        extracted: dict,
+    ) -> None:
+    
+        doc = {
+            "pictures_id": pictures_id,
+            "picture_key": pic_key.removeprefix("pictures."),
+            "extract_hash": opt.extract_hash,
+            "date": datetime.datetime.now(datetime.timezone.utc),
+            "extracted": mongo_encode_sync(extracted),
+        }
+        loop.call_soon_threadsafe(cache_queue.put_nowait, doc)
+
+    def shot_done(had_writes: bool) -> None:
+        loop.call_soon_threadsafe(cache_queue.put_nowait, _ShotCompleted(had_writes))
+
+    cache_sink.shot_done = shot_done
+
+    return cache_sink
+
+
 async def link_resolver_apply_cache(
     cache_coll: pymongo.asynchronous.collection.AsyncCollection,
     opt: Options,
@@ -85,53 +132,6 @@ async def link_resolver_apply_cache(
         cache_misses = [k for k in tweezer_pic_keys if k not in cache_hits]
 
         return doc, cache_misses
-
-
-class _ShotCompleted:
-
-    r"""Sentinel marker pushed onto `cache_queue` after a document's pic_keys
-    have all been sunk. Lets `cache_writer` tick a per-document progress bar
-    without counting pictures."""
-    
-    __slots__ = ("had_writes",)
-    
-    def __init__(self, had_writes: bool):
-        self.had_writes = had_writes
-
-
-def get_cache_sink(
-    loop: asyncio.AbstractEventLoop,
-    cache_queue: asyncio.Queue,
-    opt: Options, # reads `extract_hash` off `opt`
-) -> typing.Callable:
-
-    r"""Builds a thread-safe, fire-and-forget `cache_sink(pictures_id, pic_key,
-    extracted)` that packages the cache doc and schedules it onto the event
-    loop via `call_soon_threadsafe`. Consumer threads never block.
-    The returned callable has a `shot_done(had_writes)` attribute that pushes
-    a per-shot-document completion marker onto the same queue."""
-
-    def cache_sink(
-        pictures_id: bson.objectid.ObjectId,
-        pic_key: str,
-        extracted: dict,
-    ) -> None:
-    
-        doc = {
-            "pictures_id": pictures_id,
-            "picture_key": pic_key.removeprefix("pictures."),
-            "extract_hash": opt.extract_hash,
-            "date": datetime.datetime.now(datetime.timezone.utc),
-            "extracted": mongo_encode_sync(extracted),
-        }
-        loop.call_soon_threadsafe(cache_queue.put_nowait, doc)
-
-    def shot_done(had_writes: bool) -> None:
-        loop.call_soon_threadsafe(cache_queue.put_nowait, _ShotCompleted(had_writes))
-
-    cache_sink.shot_done = shot_done
-
-    return cache_sink
 
 
 def get_cache_writer(
