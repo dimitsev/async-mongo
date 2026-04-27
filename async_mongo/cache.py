@@ -169,17 +169,14 @@ def get_cache_writer(
 
             while True:
                 doc = await cache_queue.get()
-
-                if doc is None:
-                    batch, shot_writes = flush_update_reset(batch, shot_writes)
-                    break
-                
-                if isinstance(doc, _ShotCompleted):
-                    shot_writes.append(doc.had_writes)
-                else:
+                if isinstance(doc, dict):
                     batch.append(doc)
                     if len(batch) >= opt.cache_writer_batch_size:
                         batch, shot_writes = flush_update_reset(batch, shot_writes)
+                elif isinstance(doc, _ShotCompleted):
+                    shot_writes.append(doc.had_writes)
+                else: # doc is None
+                    break
             
             if batch:
                 flush_update_reset(batch, shot_writes)
