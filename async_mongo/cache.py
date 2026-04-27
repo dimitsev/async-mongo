@@ -5,7 +5,7 @@ import datetime
 import pymongo
 import bson
 
-from .encoding import mongo_encode_sync
+from .encoding import mongo_encode_sync, mongo_decode_sync
 from .options import Options
 from .errors import CacheError
 
