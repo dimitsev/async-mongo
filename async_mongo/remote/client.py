@@ -9,7 +9,6 @@ from concurrent.futures import ThreadPoolExecutor
 from tqdm.auto import tqdm
 
 from ..options import Options
-from ..cache import assert_homogeneous_extract_hash
 from ..errors import RemoteException
 
 
@@ -154,9 +153,7 @@ class MongoStreamerClient:
                 tg.create_task(receiver())
                 parser_task = tg.create_task(parser())
 
-            results = parser_task.result()
-            assert_homogeneous_extract_hash(results)
-            return results
+            return parser_task.result()
 
 
 async def load_remote(

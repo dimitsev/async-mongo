@@ -8,7 +8,7 @@ from tqdm.auto import tqdm
 from ..options import Options
 from ..link_resolvers import get_link_resolver, normalize_link_resolver
 from ..process_fns import get_process_fn
-from ..cache import get_cache_sink, get_cache_writer, assert_homogeneous_extract_hash
+from ..cache import get_cache_sink, get_cache_writer
 
 
 async def find_and_process(
@@ -147,9 +147,7 @@ async def find_and_process(
         if opt.do_cache_writes:
             tg.create_task(cacher())
 
-    results = consumer_task.result()
-    assert_homogeneous_extract_hash(results)
-    return results
+    return consumer_task.result()
 
 
 async def load_local(

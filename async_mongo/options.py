@@ -134,9 +134,10 @@ class Options:
     off the single opt object without re-deriving them."""
 
     use_cache: bool = None
-    cache_lookup_latest: bool = None # if True, `apply_cache` ignores `extract_hash` and serves the latest-by-`date` cache entry per `picture_key`; cache writes are disabled
-    do_cache_writes: bool = None # `= use_cache and not cache_lookup_latest`
     extract_hash: str = None
+    cache_lookup_latest: bool = None # ignore `extract_hash` and load most recent cache doc per `picture_key`; cache writes are disabled
+    extract_hash_0: str = None # very first extract hash retrieved in case of `cache_lookup_latest`
+    do_cache_writes: bool = None
 
 
     ###############

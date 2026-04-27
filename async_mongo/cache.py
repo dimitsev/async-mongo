@@ -82,11 +82,12 @@ async def link_resolver_apply_cache(
 
         if len(cache_docs) != len(tweezer_pic_keys):
             raise CacheError("Cache entries missing, you need to pass `extract_fn_kwargs[\"rois\"]`.")
-        
-        doc["extract_hash"] = cache_docs[0]["extract_hash"]
+
+        if opt.extract_hash_0 is None:
+            opt.extract_hash_0 = cache_docs[0]["extract_hash"]
 
         for c_doc in cache_docs:
-            if c_doc["extract_hash"] != doc["extract_hash"]:
+            if c_doc["extract_hash"] != opt.extract_hash_0:
                 raise CacheError("Cache entries have inhomogeneous \"extract_hash\", you need to pass `extract_fn_kwargs[\"rois\"]`.")
             doc |= mongo_decode_sync(c_doc["extracted"])
 
@@ -193,9 +194,3 @@ def get_cache_writer(
                     batch, shot_writes = flush_update_reset(batch, shot_writes)
 
     return cache_writer
-
-
-def assert_homogeneous_extract_hash(docs: list[dict]) -> None:
-    hashes = {d.get("extract_hash") for d in docs}
-    if len(hashes) > 1:
-        raise CacheError("Exp. shots have inhomogeneous \"extract_hash\", you need to pass `extract_fn_kwargs[\"rois\"]`.")
