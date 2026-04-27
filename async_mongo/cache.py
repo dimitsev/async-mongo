@@ -151,15 +151,16 @@ def get_cache_writer(
     sem = asyncio.Semaphore(opt.n_semaphore_cache_writer)
 
     async def _mongo_flush_and_tqdm_update(batch: list[dict], shot_writes: list[bool]):
-        if batch:
-            async with sem:
-                await cache_coll.insert_many(batch)
+        async with sem:
+            await cache_coll.insert_many(batch)
         if shot_writes:
             on_batch_done(shot_writes)
 
     async def cache_writer():
+
         batch = [] # each entry is the cache doc of a single image
         shot_writes = [] # each entry is `had_writes` of a single exp. shot
+
         async with asyncio.TaskGroup() as tg:
 
             def flush_update_reset(batch: list[dict], shot_writes: list[bool]):
@@ -167,15 +168,7 @@ def get_cache_writer(
                 return [], []
 
             while True:
-
-                if batch:
-                    try:
-                        doc = await asyncio.wait_for(cache_queue.get(), timeout=max(0.0, deadline-loop.time()))
-                    except asyncio.TimeoutError:
-                        batch, shot_writes = flush_update_reset(batch, shot_writes)
-                        continue
-                else:
-                    doc = await cache_queue.get()
+                doc = await cache_queue.get()
 
                 if doc is None:
                     batch, shot_writes = flush_update_reset(batch, shot_writes)
@@ -183,14 +176,14 @@ def get_cache_writer(
                 
                 if isinstance(doc, _ShotCompleted):
                     shot_writes.append(doc.had_writes)
-                    continue
-
-                was_empty = not batch
-                batch.append(doc)
-                if was_empty:
-                    deadline = loop.time() + opt.cache_writer_batch_timeout
-                
-                if len(batch) >= opt.cache_writer_batch_size:
-                    batch, shot_writes = flush_update_reset(batch, shot_writes)
+                else:
+                    batch.append(doc)
+                    if len(batch) >= opt.cache_writer_batch_size:
+                        batch, shot_writes = flush_update_reset(batch, shot_writes)
+            
+            if batch:
+                flush_update_reset(batch, shot_writes)
+            elif shot_writes:
+                on_batch_done(shot_writes)
 
     return cache_writer
