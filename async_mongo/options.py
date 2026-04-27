@@ -156,7 +156,7 @@ class Options:
             self.extract_fn_factory == "tweezers"
             and not extract_fn_kwargs.get("keep_pictures", False)
         )
-
+        
         if self.use_cache:
             self.extract_code_hash, self.extract_kwargs_hash = compute_extract_hashes(
                 extract_fn_factory = extract_fn_factory,
