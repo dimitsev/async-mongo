@@ -145,13 +145,12 @@ def get_extract_tweezers(
         img = image.astype(np.float64)
 
         if camera in bkg_img:
-            img = img - bkg_img[camera]
+            img -= bkg_img[camera]
 
         if deconvolve_psf:
             img = skimage.restoration.richardson_lucy(img, psf[camera], num_iter=10, clip=False)
-
-        if img.dtype != np.float64:
-            img = img.astype(np.float64)
+            if img.dtype != np.float64:
+                img = img.astype(np.float64)
         
         try:
             extracted = extract_fns[camera](img, suffix)
