@@ -89,7 +89,6 @@ class Options:
     extract_fn_factory: typing.Callable | typing.Literal["dummy", "mot", "tweezers"] = "tweezers"
 
     ### `get_process_fn` arguments (ignored if `process_fn` is provided) ###
-    keep_roi_arrays: bool = False # if True, keeps "rois*" keys (per-tweezer ROI arrays) in the output document
     keep_pictures: bool = False # if True, keeps the matched picture in the doc (renamed without the "pictures." prefix); disables caching
     toss_keys: list[str] = field(default_factory=lambda: []) # these keys are deleted; accepts regex
     keep_keys: list[str] = field(default_factory=lambda: []) # **only** these keys are kept; accepts regex

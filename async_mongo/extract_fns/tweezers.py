@@ -93,6 +93,7 @@ def _extract_rois_inhomog(
 
 def get_extract_tweezers(
     rois: dict[str, np.ndarray], # format: {"bottom": [[x0, x1, y0, y1], ...], "top": [[x0, x1, y0, y1], ...]}
+    keep_roi_arrays: bool = False,
     background_value: float|dict[str, float] = 200, # is subtracted from every pixel value, e.g. {"bottom": val0, "top": val1}
     background_image: dict[str, np.ndarray] = None, # is subtracted from every camera image, e.g. {"bottom": array0, "top": array1}
     deconvolve_psf: bool = False,
@@ -117,13 +118,16 @@ def get_extract_tweezers(
 
     extract_fns = {}
     for cam in rois.keys():
-        x0, x1, y0, y1 = rois[cam].T
-        h = y1 - y0
-        w = x1 - x0
-        if h.min() == h.max() and w.min() == w.max():
-            fn = _extract_rois_homog
+        if keep_roi_arrays:
+            x0, x1, y0, y1 = rois[cam].T
+            h = y1 - y0
+            w = x1 - x0
+            if h.min() == h.max() and w.min() == w.max():
+                fn = _extract_rois_homog
+            else:
+                fn = _extract_rois_inhomog
         else:
-            fn = _extract_rois_inhomog
+            fn = _extract_roi_sums
         extract_fns[cam] = functools.partial(fn, rois_arr=rois[cam], bkg_val=bkg_val[cam])
 
     def matches(key: str) -> tuple[bool, dict]:

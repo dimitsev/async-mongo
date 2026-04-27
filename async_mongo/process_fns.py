@@ -115,13 +115,8 @@ def get_process_fn(
             if cache_sink is not None and pictures_id is not None:
                 cache_sink(pictures_id, pic_key, extracted)
                 had_writes = True
-
-            if opt.keep_roi_arrays:
-                doc |= extracted
-            else:
-                for k, v in extracted.items():
-                    if not rois_match(k):
-                        doc[k] = v
+            
+            doc |= extracted
             
             if not opt.keep_pictures:
                 del doc[pic_key]
