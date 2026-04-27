@@ -6,6 +6,8 @@ import numpy as np
 import numba
 import skimage
 
+from ..errors import RoiError
+
 
 tweezer_pic_pattern = r"tweezer_pic(?P<suffix>_(?P<index>\d+)_(?P<camera>\w+))"
 rois_pattern = r"rois(?P<suffix>_(?P<index>\d+)_(?P<camera>\w+))"
@@ -13,10 +15,6 @@ sums_pattern = r"sums(?P<suffix>_(?P<index>\d+)_(?P<camera>\w+))"
 
 tweezer_pic_match = re.compile(tweezer_pic_pattern).fullmatch
 rois_match = re.compile(rois_pattern).fullmatch
-
-
-class RoiError(IndexError):
-    pass
 
 
 @numba.jit("float64[:](float64[:,:], int64[:,:], float64)", nopython=True, nogil=True, cache=True, boundscheck=True)

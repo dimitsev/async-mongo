@@ -1,3 +1,7 @@
+class RoiError(IndexError):
+    pass
+
+
 class CacheError(Exception):
     pass
 
