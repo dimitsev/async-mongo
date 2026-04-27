@@ -66,7 +66,7 @@ async def link_resolver_apply_cache(
 
     if opt.cache_lookup_latest: # ignore "extract_hash", just get newest cache doc per pic
 
-        cache_docs = await cache_coll.aggregate([
+        cache_docs = await (await cache_coll.aggregate([
             {"$match": {
                 "pictures_id": doc["pictures"],
                 "picture_key": {"$in": tweezer_pic_keys},
@@ -78,7 +78,7 @@ async def link_resolver_apply_cache(
                 "extract_hash": {"$first": "$extract_hash"},
             }},
             {"$unset": "_id"}, # drop groupby-id field
-        ]).to_list()
+        ])).to_list()
 
         if len(cache_docs) != len(tweezer_pic_keys):
             raise CacheError("Cache entries missing, you need to pass `extract_fn_kwargs[\"rois\"]`.")
