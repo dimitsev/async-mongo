@@ -90,6 +90,8 @@ def get_process_fn(
     else:
         keep = True
 
+    do_filtering = callable(keep)
+
     def process_fn(doc: dict) -> dict:
 
         if opt.record_processing_time:
@@ -122,7 +124,7 @@ def get_process_fn(
         if opt.do_cache_writes:
             cache_sink.shot_done(had_writes)
         
-        if callable(keep):
+        if do_filtering:
             doc = {k: v for k, v in doc.items() if keep(k)}
 
         if opt.record_processing_time:
