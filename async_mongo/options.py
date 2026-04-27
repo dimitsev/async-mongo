@@ -135,6 +135,7 @@ class Options:
     off the single opt object without re-deriving them."""
 
     use_cache: bool = None
+    cache_lookup_latest: bool = None # if True, `apply_cache` ignores `extract_hash` and serves the latest-by-`date` cache entry per `picture_key`; cache writes are disabled
     extract_hash: str = None
 
 
