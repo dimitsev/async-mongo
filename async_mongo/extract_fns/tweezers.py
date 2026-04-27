@@ -133,7 +133,7 @@ def get_extract_tweezers(
         else:
             return False, {}
 
-    def extract_fn(image: np.ndarray, pic_key: str, *, suffix: str, camera: str) -> dict:
+    def extract_fn(image: np.ndarray, pic_key: str, *, suffix: str, camera: str, **kwargs) -> dict:
 
         r"""Requires `match(pic_key)[0] == True`.
         Keyword arguments (after `*`) are supplied by `**match(pic_key)[1]`."""
