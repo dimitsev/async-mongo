@@ -113,7 +113,6 @@ class Options:
 
     ### cache writer batching ###
     cache_writer_batch_size: int = 100 # in pictures, triggers a mongo `insert_many` when reached
-    cache_writer_batch_timeout: float = 0.5 # in seconds, triggers a mongo `insert_many` when reached
     
     ### tqdm progress bars ###
     show_producer_progress: bool = True
