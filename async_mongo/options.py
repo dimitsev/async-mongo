@@ -155,15 +155,17 @@ class Options:
         self.cache_lookup_latest = self.use_cache and "rois" not in extract_fn_kwargs
         self.do_cache_writes = self.use_cache and not self.cache_lookup_latest
 
+        if callable(self.extract_fn_factory):
+            extract_fn_factory = self.extract_fn_factory
+        elif self.cache_lookup_latest:
+            extract_fn_factory = EXTRACT_FN_FACTORIES["cache_lookup_latest"]
+        else:
+            extract_fn_factory = EXTRACT_FN_FACTORIES[self.extract_fn_factory]
+
         if self.use_cache and not self.cache_lookup_latest:
             self.extract_hash = compute_extract_hash(
                 extract_fn_factory = extract_fn_factory,
                 extract_fn_kwargs = extract_fn_kwargs,
             )
 
-        if callable(self.extract_fn_factory):
-            return self.extract_fn_factory
-        elif self.cache_lookup_latest:
-            return EXTRACT_FN_FACTORIES["cache_lookup_latest"]
-        else:
-            return EXTRACT_FN_FACTORIES[self.extract_fn_factory]
+        return extract_fn_factory
