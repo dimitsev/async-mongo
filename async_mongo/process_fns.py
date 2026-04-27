@@ -98,8 +98,6 @@ def get_process_fn(
         doc = flatten_dict(doc)
         doc = unpickle(doc)
 
-        pictures_id = doc.pop("pictures", None)
-
         pic_keys = {}
         for k in doc.keys():
             matches, match_kwargs = extract_fn.matches(k)
@@ -112,8 +110,8 @@ def get_process_fn(
             
             extracted = extract_fn(doc[pic_key], pic_key, **match_kwargs)
             
-            if cache_sink is not None and pictures_id is not None:
-                cache_sink(pictures_id, pic_key, extracted)
+            if opt.do_cache_writes:
+                cache_sink(doc.pop("pictures"), pic_key, extracted)
                 had_writes = True
             
             doc |= extracted
@@ -121,7 +119,7 @@ def get_process_fn(
             if not opt.keep_pictures:
                 del doc[pic_key]
         
-        if cache_sink is not None:
+        if opt.do_cache_writes:
             cache_sink.shot_done(had_writes)
         
         if callable(keep):
