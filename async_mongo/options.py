@@ -161,4 +161,8 @@ class Options:
                 extract_fn_kwargs = extract_fn_kwargs,
             )
 
+        rois_toss_pattern = r"^rois_\d+_\w+$"
+        if not self.keep_roi_arrays and rois_toss_pattern not in self.toss_keys:
+            self.toss_keys.append(rois_toss_pattern)
+
         return extract_fn_factory
