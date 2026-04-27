@@ -1,6 +1,7 @@
 import asyncio
 import argparse
 import atexit
+import logging
 import pickle
 import signal
 import struct
@@ -11,6 +12,7 @@ import typing
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pymongo.asynchronous.mongo_client
 
@@ -18,6 +20,10 @@ from ..options import Options
 from ..link_resolvers import get_link_resolver
 from ..process_fns import get_process_fn
 from ..cache import get_cache_sink, get_cache_writer
+from .logging import DEFAULT_LOG_PATH, setup_logging, install_asyncio_exception_handler
+
+
+log = logging.getLogger("async_mongo.server")
 
 
 FRAME_HEADER_FORMAT = "!I"
@@ -82,10 +88,16 @@ class ProcessingService:
         must write its run_id (`self._n_bytes_run_id` ASCII bytes) first
         so we know which run's queue to drain."""
 
+        run_id = None
+        run = None
         try:
             run_id = (await reader.readexactly(self._n_bytes_run_id)).decode("ascii")
             run = self._runs.get(run_id)
-            if run is None or run.stream_claimed:
+            if run is None:
+                log.warning("stream: unknown run_id=%r, dropping connection", run_id)
+                return
+            if run.stream_claimed:
+                log.warning("stream: run_id=%s already has a client, dropping connection", run_id)
                 return
             run.stream_claimed = True
             run.stream_open = True
@@ -95,6 +107,7 @@ class ProcessingService:
                 high = run.transfer_buffer_size,
                 low = run.transfer_buffer_size,
             )
+            log.info("stream: client attached, run_id=%s", run_id)
 
             while run.client_active:
                 doc_pickled = await run.stream_queue.get()
@@ -102,10 +115,17 @@ class ProcessingService:
                     break
                 writer.write(FRAME_HEADER.pack(len(doc_pickled)) + doc_pickled)
                 await writer.drain() # blocks until asyncio buffer size < `run.transfer_buffer_size`
+        except Exception:
+            log.exception("stream handler crashed (run_id=%r)", run_id)
         finally:
             writer.close()
-            await writer.wait_closed() # wait for TCP connection to close (= all data reaches client)
-            run.stream_open = False
+            try:
+                await writer.wait_closed() # wait for TCP connection to close (= all data reaches client)
+            except Exception:
+                log.exception("stream: error while closing writer (run_id=%r)", run_id)
+            if run is not None:
+                run.stream_open = False
+                log.info("stream: closed, run_id=%s", run_id)
 
 
     def get_progress(self, run_id: str) -> dict:
@@ -117,24 +137,28 @@ class ProcessingService:
 
     async def _aborter(self, run: Run):
 
-        while (time_until_cancel := run.last_client_activity + CLIENT_INACTIVITY_TIMEOUT - time.monotonic()) > 0:
-            await asyncio.sleep(max(0.1, time_until_cancel))
-        
-        run.client_active = False
-        
-        if not run.task.done():
-            run.task.cancel()
-            while not run.task.done():
-                try:
-                    await asyncio.wait_for(run.stream_queue.get(), timeout=0.5)
-                    # consumer threads stuck on `run.stream_queue.put()`
-                    # block ThreadPoolExecutor's `shutdown(wait=True)`
-                except asyncio.TimeoutError:
-                    pass
-        
-        if run.stream_open:
-            run.stream_writer.transport.abort()
-            # unblocks `await writer.[...]` in `_handle_stream`
+        try:
+            while (time_until_cancel := run.last_client_activity + CLIENT_INACTIVITY_TIMEOUT - time.monotonic()) > 0:
+                await asyncio.sleep(max(0.1, time_until_cancel))
+
+            run.client_active = False
+            log.warning("aborter: client inactive >%.1fs, cancelling run_id=%s", CLIENT_INACTIVITY_TIMEOUT, run.run_id)
+
+            if not run.task.done():
+                run.task.cancel()
+                while not run.task.done():
+                    try:
+                        await asyncio.wait_for(run.stream_queue.get(), timeout=0.5)
+                        # consumer threads stuck on `run.stream_queue.put()`
+                        # block ThreadPoolExecutor's `shutdown(wait=True)`
+                    except asyncio.TimeoutError:
+                        pass
+
+            if run.stream_open:
+                run.stream_writer.transport.abort()
+                # unblocks `await writer.[...]` in `_handle_stream`
+        except Exception:
+            log.exception("aborter crashed (run_id=%s)", run.run_id)
 
 
     def start(
@@ -166,6 +190,7 @@ class ProcessingService:
         self._runs[run.run_id] = run
 
         async def _run():
+            log.info("run started: run_id=%s, mongo=%s:%d, db=%s", run.run_id, opt.mongo_host, opt.mongo_port, opt.database)
             try:
                 async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.mongo_host, opt.mongo_port) as mongo:
                     await self._find_and_process(
@@ -176,7 +201,11 @@ class ProcessingService:
                         find_kwargs = find_kwargs,
                         extract_fn_factory = extract_fn_factory,
                     )
+            except asyncio.CancelledError:
+                log.info("run cancelled: run_id=%s", run.run_id)
+                raise
             except Exception as e:
+                log.exception("run failed: run_id=%s", run.run_id)
                 with run.lock:
                     run.progress["error"] = {
                         "type": type(e).__name__,
@@ -185,6 +214,8 @@ class ProcessingService:
                         "attrs": {k: repr(v) for k, v in vars(e).items()},
                         "traceback": "".join(traceback.format_exception(e)),
                     }
+            else:
+                log.info("run finished: run_id=%s", run.run_id)
             finally:
                 await run.stream_queue.put(None)
                 self._loop.call_later(60, self._runs.pop, run.run_id, None) # in seconds
@@ -324,18 +355,26 @@ def serve(
     rpc_port: int,
     stream_bind: str,
     stream_port: int,
+    log_file: str | Path | None = None,
 ):
     r"""Start the NAS processing server. Blocks until SIGINT/SIGTERM.
 
     Run from the command line::
 
         async-mongo-serve --rpc-port 5000
-    """
+
+    Logs and unpropagated exceptions are written to `log_file` (default
+    `~/.async-mongo/server.log`) and mirrored to stderr. On startup, an
+    existing log is preserved as `<log_file>.previous`."""
     from sipyco.asyncio_tools import atexit_register_coroutine
     from sipyco.pc_rpc import Server as RPCServer
 
+    log_path = Path(log_file) if log_file is not None else DEFAULT_LOG_PATH
+    setup_logging(log_path)
+
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
+    install_asyncio_exception_handler(loop, log)
     atexit.register(loop.close)
 
     service = ProcessingService(loop)
@@ -348,12 +387,18 @@ def serve(
         asyncio.start_server(service._handle_stream, stream_bind, stream_port)
     )
 
+    log.info("server ready: rpc=%s:%d, stream=%s:%d", rpc_bind, rpc_port, stream_bind, stream_port)
+
     shutdown = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, shutdown.set)
     try:
         loop.run_until_complete(shutdown.wait())
+    except Exception:
+        log.exception("serve(): unhandled exception in main loop")
+        raise
     finally:
+        log.info("server shutting down")
         stream_server.close()
         loop.run_until_complete(stream_server.wait_closed())
 
@@ -364,12 +409,14 @@ def _cli():
     parser.add_argument("--rpc-port", type=int, default=5000, help="RPC port (default: 5000)")
     parser.add_argument("--stream-bind", default="0.0.0.0", help="Stream bind address (default: 0.0.0.0)")
     parser.add_argument("--stream-port", type=int, default=5001, help="Stream port (default: 5001)")
+    parser.add_argument("--log-file", default=str(DEFAULT_LOG_PATH), help=f"Log file path (default: {DEFAULT_LOG_PATH})")
     args = parser.parse_args()
     serve(
         rpc_bind = args.rpc_bind,
         rpc_port = args.rpc_port,
         stream_bind = args.stream_bind,
         stream_port = args.stream_port,
+        log_file = args.log_file,
     )
 
 
