@@ -115,6 +115,7 @@ def get_process_fn(
                 doc[pic_key.removeprefix("pictures.")] = doc.pop(pic_key)
             else:
                 del doc[pic_key]
+            # optional removal of `r"^rois_\d+_\w+$"` happens in `Options.resolve_runtime` and `process_fn`
 
         if cache_sink is not None:
             cache_sink.shot_done(had_writes)
