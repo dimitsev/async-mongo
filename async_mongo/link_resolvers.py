@@ -9,7 +9,7 @@ import pymongo
 
 from .encoding import mongo_decode_sync
 from .options import Options
-from .extract_fns.tweezers import tweezer_pic_pattern
+from .extract_fns.tweezers import tweezer_pic_match
 from .cache import CacheError
 
 
@@ -62,7 +62,6 @@ def get_link_resolver(opt: Options) -> type:
     In that mode, missing entries raise `KeyError` (no `extract_fn` fallback)
     and the latest `date` is attached to the doc as `_extraction_date`."""
 
-    tweezer_pic_match = re.compile(tweezer_pic_pattern).fullmatch
     tweezer_pic_camera = {cam: (opt.tweezer_pic_camera in ["all", cam]) for cam in ["bottom", "top"]}
     tweezer_pic_excl_filtering = any(len(l) > 0 for l in opt.tweezer_pic_exclude.values())
     tweezer_pic_incl_filtering = any(len(l) > 0 for l in opt.tweezer_pic_include.values())

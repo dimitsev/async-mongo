@@ -11,6 +11,9 @@ tweezer_pic_pattern = r"tweezer_pic(?P<suffix>_(?P<index>\d+)_(?P<camera>\w+))"
 rois_pattern = r"rois(?P<suffix>_(?P<index>\d+)_(?P<camera>\w+))"
 sums_pattern = r"sums(?P<suffix>_(?P<index>\d+)_(?P<camera>\w+))"
 
+tweezer_pic_match = re.compile(tweezer_pic_pattern).fullmatch
+rois_match = re.compile(rois_pattern).fullmatch
+
 
 class RoiError(IndexError):
     pass
@@ -122,8 +125,6 @@ def get_extract_tweezers(
         else:
             fn = _extract_rois_inhomog
         extract_fns[cam] = functools.partial(fn, rois_arr=rois[cam], bkg_val=bkg_val[cam])
-
-    tweezer_pic_match = re.compile(tweezer_pic_pattern).fullmatch
 
     def matches(key: str) -> tuple[bool, dict]:
         m = tweezer_pic_match(key)

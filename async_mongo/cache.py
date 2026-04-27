@@ -7,7 +7,7 @@ import bson
 
 from .encoding import mongo_encode_sync
 from .options import Options
-from .extract_fns.tweezers import tweezer_pic_pattern
+from .extract_fns.tweezers import tweezer_pic_match
 
 
 class CacheError(Exception):
@@ -62,8 +62,6 @@ def get_cache_sink(
 
 
 def get_extract_CacheError(*args, **kwargs) -> typing.Callable:
-
-    tweezer_pic_match = re.compile(tweezer_pic_pattern).fullmatch
 
     def matches(key: str) -> tuple[bool, dict]:
         return bool(tweezer_pic_match(key)), {}

@@ -3,7 +3,7 @@ import pickle
 import re
 import time
 
-from .extract_fns.tweezers import rois_pattern
+from .extract_fns.tweezers import rois_match
 
 
 def visualize_nested_dict(
@@ -74,9 +74,6 @@ def get_process_fn(
     opt, # reads `toss_keys`, `keep_keys`, `keep_pictures` and `record_processing_time` off `opt`
     cache_sink: typing.Callable = None,
 ) -> typing.Callable:
-
-    rois_pattern_compiled = re.compile(rois_pattern)
-    rois_match = rois_pattern_compiled.fullmatch
 
     toss_pattern = re.compile("|".join(f"(?:{r})" for r in opt.toss_keys))
     keep_pattern = re.compile("|".join(f"(?:{r})" for r in opt.keep_keys))
