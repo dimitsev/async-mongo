@@ -5,7 +5,7 @@ import os
 import psutil
 
 from .extract_fns import EXTRACT_FN_FACTORIES
-from .hashing import compute_extract_hashes
+from .hashing import compute_extract_hash
 
 
 defaults_m1 = dict(
@@ -89,6 +89,8 @@ class Options:
     extract_fn_factory: typing.Callable | typing.Literal["dummy", "roi", "tweezers"] = "tweezers"
 
     ### `get_process_fn` arguments (ignored if `process_fn` is provided) ###
+    keep_roi_arrays: bool = False # if True, keeps "rois*" keys (per-tweezer ROI arrays) in the output document
+    keep_pictures: bool = False # if True, keeps the matched picture in the doc (renamed without the "pictures." prefix); disables caching
     toss_keys: list[str] = field(default_factory=lambda: []) # these keys are deleted; accepts regex
     keep_keys: list[str] = field(default_factory=lambda: []) # **only** these keys are kept; accepts regex
     record_processing_time: bool = False # adds dict key with `process_fn`-duration of each document in seconds
@@ -133,8 +135,7 @@ class Options:
     off the single opt object without re-deriving them."""
 
     use_cache: bool = None
-    extract_code_hash: str = None
-    extract_kwargs_hash: str = None
+    extract_hash: str = None
 
 
     ###############
@@ -152,13 +153,10 @@ class Options:
         if not callable(extract_fn_factory):
             extract_fn_factory = EXTRACT_FN_FACTORIES[self.extract_fn_factory]
 
-        self.use_cache = (
-            self.extract_fn_factory == "tweezers"
-            and not extract_fn_kwargs.get("keep_pictures", False)
-        )
+        self.use_cache = self.extract_fn_factory == "tweezers" and not self.keep_pictures
 
         if self.use_cache:
-            self.extract_code_hash, self.extract_kwargs_hash = compute_extract_hashes(
+            self.extract_hash = compute_extract_hash(
                 extract_fn_factory = extract_fn_factory,
                 extract_fn_kwargs = extract_fn_kwargs,
             )

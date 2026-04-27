@@ -53,7 +53,7 @@ def normalize_link_resolver(
 
 def get_link_resolver(opt: Options) -> type:
     r"""Reads `tweezer_pic_camera`, `tweezer_pic_exclude`, `tweezer_pic_include`,
-    `use_cache`, `extract_code_hash` and `extract_kwargs_hash` off `opt`."""
+    `use_cache` and `extract_hash` off `opt`."""
 
     tweezer_pic_pattern = re.compile(r"tweezer_pic_(?P<index>\d+)_(?P<camera>\w+)")
     tweezer_pic_camera = {cam: (opt.tweezer_pic_camera in ["all", cam]) for cam in ["bottom", "top"]}
@@ -158,8 +158,7 @@ def get_link_resolver(opt: Options) -> type:
                 filter = {
                     "pictures_id": doc["_pictures_id"],
                     "picture_key": {"$in": tweezer_pic_keys},
-                    "extract_code_hash": opt.extract_code_hash,
-                    "extract_kwargs_hash": opt.extract_kwargs_hash,
+                    "extract_hash": opt.extract_hash,
                 },
                 projection = {"_id": False, "picture_key": True, "extracted": True},
             ).to_list()

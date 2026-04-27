@@ -69,7 +69,7 @@ def unpickle(doc: dict) -> dict:
 
 def get_process_fn(
     extract_fn: typing.Callable, # closure `(doc, pic_key) -> (doc, extracted)` with a `.matches(key)` attribute
-    opt, # reads `toss_keys`, `keep_keys` and `record_processing_time` off `opt`
+    opt, # reads `toss_keys`, `keep_keys`, `keep_roi_arrays`, `keep_pictures` and `record_processing_time` off `opt`
     cache_sink: typing.Callable = None,
 ) -> typing.Callable:
 
@@ -111,9 +111,16 @@ def get_process_fn(
             if cache_sink is not None and pictures_id is not None:
                 cache_sink(pictures_id, pic_key, extracted)
                 had_writes = True
+            if opt.keep_pictures:
+                doc[pic_key.removeprefix("pictures.")] = doc.pop(pic_key)
+            else:
+                del doc[pic_key]
 
         if cache_sink is not None:
             cache_sink.shot_done(had_writes)
+
+        if not opt.keep_roi_arrays:
+            doc = {k: v for k, v in doc.items() if not k.startswith("rois")}
 
         doc = {k: v for k, v in doc.items() if keep(k)}
 

@@ -11,24 +11,6 @@ class RoiError(IndexError):
     pass
 
 
-@numba.jit("float64[:,:,:](float64[:,:], int64[:,:])", nopython=True, nogil=True, cache=True, boundscheck=True)
-def roi_cutouts(
-    image: np.ndarray,
-    rois: np.ndarray,
-) -> np.ndarray:
-    n = rois.shape[0]
-    x0, x1, y0, y1 = rois[0]
-    h = y1 - y0
-    w = x1 - x0
-    out = np.empty((n, h, w), dtype=np.float64)
-    for i in range(n):
-        x0, x1, y0, y1 = rois[i]
-        for y in range(y0, y1):
-            for x in range(x0, x1):
-                out[i, y-y0, x-x0] = image[y, x]
-    return out
-
-
 @numba.jit("float64[:](float64[:,:], int64[:,:], float64)", nopython=True, nogil=True, cache=True, boundscheck=True)
 def roi_sums(
     image: np.ndarray,
@@ -44,6 +26,37 @@ def roi_sums(
             for x in range(x0, x1):
                 s += image[y, x] - background_value
         out[i] = s
+    return out
+
+
+def _add_keys_sums_only(
+    doc: dict,
+    image: np.ndarray,
+    suffix: str,
+    rois_arr: np.ndarray,
+    bkg_val: int|float,
+) -> tuple[dict, dict]:
+    extracted = {
+        "sums"+suffix: roi_sums(image, rois_arr, bkg_val),
+    }
+    return doc|extracted, extracted
+
+
+@numba.jit("float64[:,:,:](float64[:,:], int64[:,:])", nopython=True, nogil=True, cache=True, boundscheck=True)
+def roi_cutouts(
+    image: np.ndarray,
+    rois: np.ndarray,
+) -> np.ndarray:
+    n = rois.shape[0]
+    x0, x1, y0, y1 = rois[0]
+    h = y1 - y0
+    w = x1 - x0
+    out = np.empty((n, h, w), dtype=np.float64)
+    for i in range(n):
+        x0, x1, y0, y1 = rois[i]
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                out[i, y-y0, x-x0] = image[y, x]
     return out
 
 
@@ -76,23 +89,8 @@ def _add_keys_inhomog(
     return doc|extracted, extracted
 
 
-def _add_keys_sums_only(
-    doc: dict,
-    image: np.ndarray,
-    suffix: str,
-    rois_arr: np.ndarray,
-    bkg_val: int|float,
-) -> tuple[dict, dict]:
-    extracted = {
-        "sums"+suffix: roi_sums(image, rois_arr, bkg_val),
-    }
-    return doc|extracted, extracted
-
-
 def get_extract_tweezers(
     rois: dict[str, np.ndarray], # format: {"bottom": [[x0, x1, y0, y1], ...], "top": [[x0, x1, y0, y1], ...]}
-    keep_roi_arrays: bool = False, # example: "rois_1_bottom" is an np.ndarray with shape (n_rois, roi_height, roi_width)
-    keep_pictures: bool = False,
     background_value: float|dict[str, float] = 200, # is subtracted from every pixel value, e.g. {"bottom": val0, "top": val1}
     background_image: dict[str, np.ndarray] = None, # is subtracted from every camera image, e.g. {"bottom": array0, "top": array1}
     deconvolve_psf: bool = False,
@@ -119,16 +117,13 @@ def get_extract_tweezers(
 
     add_key_funcs = {}
     for cam in rois.keys():
-        if keep_roi_arrays:
-            x0, x1, y0, y1 = rois[cam].T
-            h = y1 - y0
-            w = x1 - x0
-            if h.min() == h.max() and w.min() == w.max():
-                fn = _add_keys_homog
-            else:
-                fn = _add_keys_inhomog
+        x0, x1, y0, y1 = rois[cam].T
+        h = y1 - y0
+        w = x1 - x0
+        if h.min() == h.max() and w.min() == w.max():
+            fn = _add_keys_homog
         else:
-            fn = _add_keys_sums_only
+            fn = _add_keys_inhomog
         add_key_funcs[cam] = functools.partial(fn, rois_arr=rois[cam], bkg_val=bkg_val[cam])
 
     tweezer_pic_pattern = re.compile(r"pictures\.tweezer_pic(?P<suffix>_\d+_(?P<camera>\w+))")
@@ -163,11 +158,6 @@ def get_extract_tweezers(
             x0, x1, y0, y1 = rois[camera].T
             rois_msg = f"rois[\"{camera}\"] has ranges Y={y0.min()}...{y1.max()}; X={x0.min()}...{x1.max()}"
             raise RoiError(img_msg + rois_msg) from e
-
-        if keep_pictures:
-            doc[pic_key.removeprefix("pictures.")] = doc.pop(pic_key)
-        else:
-            del doc[pic_key]
 
         return doc, extracted
 

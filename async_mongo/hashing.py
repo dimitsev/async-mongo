@@ -31,23 +31,25 @@ def _canonicalize_for_hash(obj) -> bytes:
     return repr(obj).encode()
 
 
-def compute_extract_hashes(
+def compute_extract_hash(
     extract_fn_factory: typing.Callable,
     extract_fn_kwargs: dict,
-) -> tuple[str, str]:
+) -> str:
 
-    r"""Central hash computation used to tag cache entries.
-    `code_hash` is derived from the Python file of `extract_fn_factory`,
-    so any edit to its file busts the cache.
-    `kwargs_hash` is derived from a canonicalized repr of
-    `extract_fn_kwargs`, which are passed to `extract_fn_factory`."""
+    r"""Central hash computation used to tag cache entries. Combines the
+    Python source file of `extract_fn_factory` (so any edit to its file
+    busts the cache) and a canonicalized repr of `extract_fn_kwargs`
+    (which are passed to `extract_fn_factory`) into a single hash. Keeping
+    this as one combined hash keeps the cache collection's index small."""
 
     source_file = inspect.getfile(extract_fn_factory)
     with open(source_file, "rb") as f:
         source = f.read()
-    code_hash = hashlib.sha256(source).hexdigest()[:16]
 
     blob = _canonicalize_for_hash(extract_fn_kwargs)
-    kwargs_hash = hashlib.sha256(blob).hexdigest()[:16]
 
-    return code_hash, kwargs_hash
+    h = hashlib.sha256()
+    h.update(source)
+    h.update(b"|")
+    h.update(blob)
+    return h.hexdigest()[:16]

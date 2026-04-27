@@ -1,5 +1,6 @@
 import typing
 import asyncio
+import datetime
 
 import pymongo
 
@@ -19,7 +20,7 @@ class _ShotCompleted:
 def get_cache_sink(
     loop: asyncio.AbstractEventLoop,
     cache_queue: asyncio.Queue,
-    opt: Options, # reads `extract_code_hash` and `extract_kwargs_hash` off `opt`
+    opt: Options, # reads `extract_hash` off `opt`
 ) -> typing.Callable:
 
     r"""Builds a thread-safe, fire-and-forget `cache_sink(pictures_id, pic_key,
@@ -32,9 +33,9 @@ def get_cache_sink(
         doc = {
             "pictures_id": pictures_id,
             "picture_key": pic_key.removeprefix("pictures."),
-            "extract_code_hash": opt.extract_code_hash,
-            "extract_kwargs_hash": opt.extract_kwargs_hash,
+            "extract_hash": opt.extract_hash,
             "extracted": mongo_encode_sync(extracted),
+            "date": datetime.datetime.now(datetime.timezone.utc),
         }
         loop.call_soon_threadsafe(cache_queue.put_nowait, doc)
 
