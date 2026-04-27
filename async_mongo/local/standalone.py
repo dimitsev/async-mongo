@@ -23,8 +23,6 @@ async def find_and_process(
 
     extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
 
-    print(opt)
-
     loop = asyncio.get_running_loop()
 
     if opt.do_cache_writes:
