@@ -94,14 +94,15 @@ async def link_resolver_apply_cache(
     
     else: # match "extract_hash", should get 0 or 1 cache doc per pic
 
-        cache_docs = await cache_coll.find(
+        async with cache_coll.find(
             filter = {
                 "pictures_id": doc["pictures"],
                 "picture_key": {"$in": tweezer_pic_keys},
                 "extract_hash": opt.extract_hash,
             },
             projection = {"_id": False, "picture_key": True, "extracted": True},
-        ).to_list()
+        ) as cursor:
+            cache_docs = await cursor.to_list()
 
         if len(cache_docs) > len(tweezer_pic_keys):
             raise CacheError(f"Too many cache docs: tweezer_pic_keys = {tweezer_pic_keys},\ncache_docs = {cache_docs}")
