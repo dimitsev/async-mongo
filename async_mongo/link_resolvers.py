@@ -104,9 +104,6 @@ def get_link_resolver(opt: Options) -> type:
 
             tweezer_pic_keys, other_pic_keys = self.manage_picture_keys(doc["picture_keys"])
 
-            # preserve the pictures ObjectId for cache writers downstream
-            doc["_pictures_id"] = doc["pictures"]
-
             if opt.use_cache and len(tweezer_pic_keys) > 0:
                 doc, cache_misses = await self.apply_cache(doc, tweezer_pic_keys)
                 fetch_keys = cache_misses + other_pic_keys
@@ -114,12 +111,11 @@ def get_link_resolver(opt: Options) -> type:
                 fetch_keys = tweezer_pic_keys + other_pic_keys
 
             if fetch_keys:
-                doc["pictures"] = await self.pictures_coll.find_one(
-                    filter = {"_id": doc["_pictures_id"]},
+                pic_doc = await self.pictures_coll.find_one(
+                    filter = {"_id": doc["pictures"]},
                     projection = {"_id": False} | {k: True for k in fetch_keys},
                 )
-            else:
-                del doc["pictures"]
+                doc |= pic_doc
             
             # for d in [doc["parameters"]]:
             #     for k, v in d.items():
@@ -174,7 +170,7 @@ def get_link_resolver(opt: Options) -> type:
             if opt.cache_lookup_latest: # ignore "extract_hash", just get newest cache doc per pic
                 
                 filt = {"$match": {
-                    "pictures_id": doc["_pictures_id"],
+                    "pictures_id": doc["pictures"],
                     "picture_key": {"$in": tweezer_pic_keys},
                 }}
                 cache_docs = await self.cache_coll.aggregate([filt]+cache_pipeline_date_mode).to_list()
@@ -182,14 +178,13 @@ def get_link_resolver(opt: Options) -> type:
                 if len(cache_docs) != len(tweezer_pic_keys):
                     raise CacheError("Cache entries missing, you need to pass `extract_fn_kwargs[\"rois\"]`.")
                 
-                doc["extract_hash"] = cache_docs[0]["extract_hash"]
+                hash0 = cache_docs[0]["extract_hash"]
+                doc["extract_hash"] = hash0
 
                 for c_doc in cache_docs:
-                    if doc["extract_hash"] != c_doc["extract_hash"]:
+                    if c_doc["extract_hash"] != hash0:
                         raise CacheError("Cache entries have inhomogeneous \"extract_hash\", you need to pass `extract_fn_kwargs[\"rois\"]`.")
-                    extracted = mongo_decode_sync(c_doc["extracted"])
-                    for k, v in extracted.items():
-                        doc[k] = v
+                    doc |= mongo_decode_sync(c_doc["extracted"])
 
                 return doc, []
             
@@ -197,7 +192,7 @@ def get_link_resolver(opt: Options) -> type:
 
                 cache_docs = await self.cache_coll.find(
                     filter = {
-                        "pictures_id": doc["_pictures_id"],
+                        "pictures_id": doc["pictures"],
                         "picture_key": {"$in": tweezer_pic_keys},
                         "extract_hash": opt.extract_hash,
                     },
@@ -211,9 +206,7 @@ def get_link_resolver(opt: Options) -> type:
                 cache_hits = []
                 for c_doc in cache_docs:
                     cache_hits.append(c_doc["picture_key"])
-                    extracted = mongo_decode_sync(c_doc["extracted"])
-                    for k, v in extracted.items():
-                        doc[k] = v
+                    doc |= mongo_decode_sync(c_doc["extracted"])
                 
                 cache_misses = [k for k in tweezer_pic_keys if k not in cache_hits]
 

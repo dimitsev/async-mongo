@@ -101,7 +101,7 @@ def get_process_fn(
         doc = flatten_dict(doc)
         doc = unpickle(doc)
 
-        pictures_id = doc.pop("_pictures_id", None)
+        pictures_id = doc.pop("pictures", None)
 
         pic_keys = {}
         for k in doc.keys():
@@ -126,9 +126,7 @@ def get_process_fn(
                     if not rois_match(k):
                         doc[k] = v
             
-            if opt.keep_pictures:
-                doc[pic_key.removeprefix("pictures.")] = doc.pop(pic_key)
-            else:
+            if not opt.keep_pictures:
                 del doc[pic_key]
         
         if cache_sink is not None:
