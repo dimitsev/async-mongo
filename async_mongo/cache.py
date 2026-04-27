@@ -34,8 +34,8 @@ def get_cache_sink(
             "pictures_id": pictures_id,
             "picture_key": pic_key.removeprefix("pictures."),
             "extract_hash": opt.extract_hash,
-            "extracted": mongo_encode_sync(extracted),
             "date": datetime.datetime.now(datetime.timezone.utc),
+            "extracted": mongo_encode_sync(extracted),
         }
         loop.call_soon_threadsafe(cache_queue.put_nowait, doc)
 
