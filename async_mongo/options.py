@@ -155,12 +155,15 @@ class Options:
             extract_fn_factory = EXTRACT_FN_FACTORIES[self.extract_fn_factory]
 
         self.use_cache = self.extract_fn_factory == "tweezers" and not self.keep_pictures
+        self.cache_lookup_latest = self.use_cache and "rois" not in extract_fn_kwargs
 
-        if self.use_cache:
+        if self.use_cache and not self.cache_lookup_latest:
             self.extract_hash = compute_extract_hash(
                 extract_fn_factory = extract_fn_factory,
                 extract_fn_kwargs = extract_fn_kwargs,
             )
+        else:
+            self.extract_hash = None
 
         rois_toss_pattern = r"^rois_\d+_\w+$"
         if not self.keep_roi_arrays and rois_toss_pattern not in self.toss_keys:

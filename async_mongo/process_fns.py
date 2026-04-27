@@ -67,6 +67,31 @@ def unpickle(doc: dict) -> dict:
     return doc
 
 
+def _noop_extract_fn(doc: dict, pic_key: str, **kwargs) -> tuple[dict, dict]:
+    raise RuntimeError(
+        "noop extract_fn was invoked; this should not happen when "
+        "`opt.cache_lookup_latest` is True (every picture must be a cache hit)"
+    )
+
+_noop_extract_fn.matches = lambda key: (False, {})
+
+
+def assert_extraction_dates_consistent(docs: list[dict]) -> None:
+    r"""Sanity check for `cache_lookup_latest` runs: raises if `extraction_date`
+    is not identical across `docs`. No-op when `extraction_date` is absent
+    everywhere (e.g. ordinary cache mode or no extract was performed)."""
+    if not docs:
+        return
+    dates = {d.get("extraction_date") for d in docs}
+    if dates == {None}:
+        return
+    if len(dates) != 1:
+        raise ValueError(
+            f"`extraction_date` is not identical across {len(docs)} docs; "
+            f"found {len(dates)} distinct values: {dates}"
+        )
+
+
 def get_process_fn(
     extract_fn: typing.Callable, # closure `(doc, pic_key) -> (doc, extracted)` with a `.matches(key)` attribute
     opt, # reads `toss_keys`, `keep_keys`, `keep_pictures` and `record_processing_time` off `opt`
@@ -98,6 +123,7 @@ def get_process_fn(
         doc = unpickle(doc)
 
         pictures_id = doc.pop("_pictures_id", None)
+        extraction_date = doc.pop("_extraction_date", None)
 
         pic_keys = {}
         for k in doc.keys():
@@ -121,6 +147,9 @@ def get_process_fn(
             cache_sink.shot_done(had_writes)
 
         doc = {k: v for k, v in doc.items() if keep(k)}
+
+        if extraction_date is not None:
+            doc["extraction_date"] = extraction_date
 
         if opt.record_processing_time:
             doc["processing_time"] = time.time() - t0

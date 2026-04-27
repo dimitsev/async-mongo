@@ -18,7 +18,7 @@ import pymongo.asynchronous.mongo_client
 
 from ..options import Options
 from ..link_resolvers import get_link_resolver
-from ..process_fns import get_process_fn
+from ..process_fns import get_process_fn, _noop_extract_fn
 from ..cache import get_cache_sink, get_cache_writer
 from .logging import DEFAULT_LOG_PATH, setup_logging, install_asyncio_exception_handler
 
@@ -174,9 +174,9 @@ class ProcessingService:
 
         if opt.extract_fn_factory not in allowed_extract_fns:
             raise ValueError(f"`load_remote()` supports only `opt.extract_fn_factory in {allowed_extract_fns}`. Use `load_local()`.")
-        
-        if extract_fn_kwargs.get("keep_pictures", False):
-            raise ValueError(f"`load_remote()` supports only `extract_fn_kwargs[\"keep_pictures\"]=False`. Use `load_local()`.")
+
+        if opt.keep_pictures:
+            raise ValueError(f"`load_remote()` does not support `opt.keep_pictures=True`. Use `load_local()`.")
 
         extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
 
@@ -229,7 +229,7 @@ class ProcessingService:
             "consumer": ("processing (CPU)", opt.show_consumer_progress),
         }
         bar_postfix_keys = {}
-        if opt.use_cache:
+        if opt.use_cache and not opt.cache_lookup_latest:
             bar_descriptions["cache_writer"] = ("cache writing (network)", opt.show_cache_writer_progress)
             bar_postfix_keys["cache_writer"] = ["newly_written", "already_present"]
         return {
@@ -251,17 +251,23 @@ class ProcessingService:
     ):
         loop = self._loop
 
-        if opt.use_cache:
+        do_cache_writes = opt.use_cache and not opt.cache_lookup_latest
+
+        if do_cache_writes:
             cache_coll = mongo[opt.database][opt.cache_collection]
             cache_queue = asyncio.Queue()
             cache_sink = get_cache_sink(loop=loop, cache_queue=cache_queue, opt=opt)
 
         link_resolver = get_link_resolver(opt)
 
+        if opt.cache_lookup_latest:
+            extract_fn = _noop_extract_fn
+        else:
+            extract_fn = extract_fn_factory(**extract_fn_kwargs)
         process_fn = get_process_fn(
-            extract_fn = extract_fn_factory(**extract_fn_kwargs),
+            extract_fn = extract_fn,
             opt = opt,
-            cache_sink = cache_sink if opt.use_cache else None,
+            cache_sink = cache_sink if do_cache_writes else None,
         )
 
         doc_coll = mongo[opt.database][opt.doc_collection]
@@ -323,10 +329,10 @@ class ProcessingService:
                             break
                         tg.create_task(run_in_thread(doc))
             
-            if opt.use_cache:
+            if do_cache_writes:
                 await cache_queue.put(None)
 
-        if opt.use_cache:
+        if do_cache_writes:
             def on_batch_done(had_writes: list[bool]):
                 n_total = len(had_writes)
                 n_new = sum(had_writes)
@@ -346,7 +352,7 @@ class ProcessingService:
             tg.create_task(producer())
             tg.create_task(resolver())
             tg.create_task(consumer())
-            if opt.use_cache:
+            if do_cache_writes:
                 tg.create_task(cache_writer())
 
 
