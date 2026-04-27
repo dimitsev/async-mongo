@@ -3,12 +3,9 @@ import typing
 
 def get_extract_dummy(*args, **kwargs) -> typing.Callable:
 
-    def matches(key: str) -> tuple[bool, dict]:
-        return False, {}
+    def extract_fn(doc: dict, pic_key: str) -> dict:
+        return {}
 
-    def extract_fn(doc: dict, pic_key: str) -> tuple[dict, dict]:
-        return doc, {}
-
-    extract_fn.matches = matches
+    extract_fn.matches = lambda key: (False, {})
 
     return extract_fn

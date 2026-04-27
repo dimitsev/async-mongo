@@ -86,7 +86,7 @@ class Options:
     # You can give numbers that don't exist in the database; they have no effect.
 
     ### `extract_fn` arguments ###
-    extract_fn_factory: typing.Callable | typing.Literal["dummy", "roi", "tweezers"] = "tweezers"
+    extract_fn_factory: typing.Callable | typing.Literal["dummy", "mot", "tweezers"] = "tweezers"
 
     ### `get_process_fn` arguments (ignored if `process_fn` is provided) ###
     keep_roi_arrays: bool = False # if True, keeps "rois*" keys (per-tweezer ROI arrays) in the output document
@@ -136,6 +136,7 @@ class Options:
 
     use_cache: bool = None
     cache_lookup_latest: bool = None # if True, `apply_cache` ignores `extract_hash` and serves the latest-by-`date` cache entry per `picture_key`; cache writes are disabled
+    do_cache_writes: bool = None # `= use_cache and not cache_lookup_latest`
     extract_hash: str = None
 
 
@@ -150,12 +151,9 @@ class Options:
         `extract_fn_factory` callable. Called once at the start of each
         pipeline run. Idempotent for unchanged inputs."""
 
-        extract_fn_factory = self.extract_fn_factory
-        if not callable(extract_fn_factory):
-            extract_fn_factory = EXTRACT_FN_FACTORIES[self.extract_fn_factory]
-
         self.use_cache = self.extract_fn_factory == "tweezers" and not self.keep_pictures
         self.cache_lookup_latest = self.use_cache and "rois" not in extract_fn_kwargs
+        self.do_cache_writes = self.use_cache and not self.cache_lookup_latest
 
         if self.use_cache and not self.cache_lookup_latest:
             self.extract_hash = compute_extract_hash(
@@ -163,8 +161,9 @@ class Options:
                 extract_fn_kwargs = extract_fn_kwargs,
             )
 
-        rois_toss_pattern = r"^rois_\d+_\w+$"
-        if not self.keep_roi_arrays and rois_toss_pattern not in self.toss_keys:
-            self.toss_keys.append(rois_toss_pattern)
-
-        return extract_fn_factory
+        if callable(self.extract_fn_factory):
+            return self.extract_fn_factory
+        elif self.cache_lookup_latest:
+            return EXTRACT_FN_FACTORIES["cache_lookup_latest"]
+        else:
+            return EXTRACT_FN_FACTORIES[self.extract_fn_factory]

@@ -3,6 +3,8 @@ import pickle
 import re
 import time
 
+from .extract_fns.tweezers import rois_pattern
+
 
 def visualize_nested_dict(
     d: dict,
@@ -67,52 +69,29 @@ def unpickle(doc: dict) -> dict:
     return doc
 
 
-def _noop_extract_fn(doc: dict, pic_key: str, **kwargs) -> tuple[dict, dict]:
-    raise RuntimeError(
-        "noop extract_fn was invoked; this should not happen when "
-        "`opt.cache_lookup_latest` is True (every picture must be a cache hit)"
-    )
-
-_noop_extract_fn.matches = lambda key: (False, {})
-
-
-def assert_extraction_dates_consistent(docs: list[dict]) -> None:
-    r"""Sanity check for `cache_lookup_latest` runs: raises if `extraction_date`
-    is not identical across `docs`. No-op when `extraction_date` is absent
-    everywhere (e.g. ordinary cache mode or no extract was performed)."""
-    if not docs:
-        return
-    dates = {d.get("extraction_date") for d in docs}
-    if dates == {None}:
-        return
-    if len(dates) != 1:
-        raise ValueError(
-            f"`extraction_date` is not identical across {len(docs)} docs; "
-            f"found {len(dates)} distinct values: {dates}"
-        )
-
-
 def get_process_fn(
     extract_fn: typing.Callable, # closure `(doc, pic_key) -> (doc, extracted)` with a `.matches(key)` attribute
     opt, # reads `toss_keys`, `keep_keys`, `keep_pictures` and `record_processing_time` off `opt`
     cache_sink: typing.Callable = None,
 ) -> typing.Callable:
 
+    rois_pattern_compiled = re.compile(rois_pattern)
+    rois_match = rois_pattern_compiled.fullmatch
+
     toss_pattern = re.compile("|".join(f"(?:{r})" for r in opt.toss_keys))
     keep_pattern = re.compile("|".join(f"(?:{r})" for r in opt.keep_keys))
 
     if len(opt.toss_keys) > 0 and len(opt.keep_keys) > 0:
         def keep(key: str) -> bool:
-            return bool(keep_pattern.search(key)) and not bool(toss_pattern.search(key))
+            return keep_pattern.search(key) and not toss_pattern.search(key)
     elif len(opt.toss_keys) > 0:
         def keep(key: str) -> bool:
-            return not bool(toss_pattern.search(key))
+            return not toss_pattern.search(key)
     elif len(opt.keep_keys) > 0:
         def keep(key: str) -> bool:
-            return bool(keep_pattern.search(key))
+            return keep_pattern.search(key)
     else:
-        def keep(key: str) -> bool:
-            return True
+        keep = True
 
     def process_fn(doc: dict) -> dict:
 
@@ -123,7 +102,6 @@ def get_process_fn(
         doc = unpickle(doc)
 
         pictures_id = doc.pop("_pictures_id", None)
-        extraction_date = doc.pop("_extraction_date", None)
 
         pic_keys = {}
         for k in doc.keys():
@@ -132,24 +110,32 @@ def get_process_fn(
                 pic_keys[k] = match_kwargs
 
         had_writes = False
+
         for pic_key, match_kwargs in pic_keys.items():
-            doc, extracted = extract_fn(doc, pic_key, **match_kwargs)
+            
+            extracted = extract_fn(doc[pic_key], pic_key, **match_kwargs)
+            
             if cache_sink is not None and pictures_id is not None:
                 cache_sink(pictures_id, pic_key, extracted)
                 had_writes = True
+
+            if opt.keep_roi_arrays:
+                doc |= extracted
+            else:
+                for k, v in extracted.items():
+                    if not rois_match(k):
+                        doc[k] = v
+            
             if opt.keep_pictures:
                 doc[pic_key.removeprefix("pictures.")] = doc.pop(pic_key)
             else:
                 del doc[pic_key]
-            # optional removal of `r"^rois_\d+_\w+$"` happens in `Options.resolve_runtime` and `process_fn`
-
+        
         if cache_sink is not None:
             cache_sink.shot_done(had_writes)
-
-        doc = {k: v for k, v in doc.items() if keep(k)}
-
-        if extraction_date is not None:
-            doc["extraction_date"] = extraction_date
+        
+        if callable(keep):
+            doc = {k: v for k, v in doc.items() if keep(k)}
 
         if opt.record_processing_time:
             doc["processing_time"] = time.time() - t0

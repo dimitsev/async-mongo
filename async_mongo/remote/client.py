@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from tqdm.auto import tqdm
 
 from ..options import Options
-from ..process_fns import assert_extraction_dates_consistent
+from ..cache import assert_homogeneous_extract_hash
 
 
 class RemoteException(Exception):
@@ -169,7 +169,7 @@ class MongoStreamerClient:
                 parser_task = tg.create_task(parser())
 
             results = parser_task.result()
-            assert_extraction_dates_consistent(results)
+            assert_homogeneous_extract_hash(results)
             return results
 
 

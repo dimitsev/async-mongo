@@ -2,13 +2,13 @@ import asyncio
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-import pymongo.asynchronous.mongo_client
+import pymongo
 from tqdm.auto import tqdm
 
 from ..options import Options
 from ..link_resolvers import get_link_resolver, normalize_link_resolver
-from ..process_fns import get_process_fn, _noop_extract_fn, assert_extraction_dates_consistent
-from ..cache import get_cache_sink, get_cache_writer
+from ..process_fns import get_process_fn
+from ..cache import get_cache_sink, get_cache_writer, assert_homogeneous_extract_hash
 
 
 async def find_and_process(
@@ -25,9 +25,7 @@ async def find_and_process(
 
     loop = asyncio.get_running_loop()
 
-    do_cache_writes = opt.use_cache and not opt.cache_lookup_latest
-
-    if do_cache_writes:
+    if opt.do_cache_writes:
         cache_coll = mongo[opt.database][opt.cache_collection]
         cache_queue = asyncio.Queue()
         cache_sink = get_cache_sink(loop=loop, cache_queue=cache_queue, opt=opt)
@@ -38,14 +36,10 @@ async def find_and_process(
 
     process_fn = opt.process_fn
     if process_fn is None:
-        if opt.cache_lookup_latest:
-            extract_fn = _noop_extract_fn
-        else:
-            extract_fn = extract_fn_factory(**extract_fn_kwargs)
         process_fn = get_process_fn(
-            extract_fn = extract_fn,
+            extract_fn = extract_fn_factory(**extract_fn_kwargs),
             opt = opt,
-            cache_sink = cache_sink if do_cache_writes else None,
+            cache_sink = cache_sink if opt.do_cache_writes else None,
         )
 
     doc_coll = mongo[opt.database][opt.doc_collection]
@@ -119,12 +113,12 @@ async def find_and_process(
                         tasks.append(tg.create_task(run_in_thread(doc)))
                 results = [t.result() for t in tasks]
         
-            if do_cache_writes:
+            if opt.do_cache_writes:
                 await cache_queue.put(None)
 
             return results
     
-    if do_cache_writes:
+    if opt.do_cache_writes:
         async def cacher():
             with tqdm_bar("cache writing (network-limited)", 3, opt.show_cache_writer_progress) as bar:
                 counts = {"newly_written": 0, "already_present": 0}
@@ -148,11 +142,11 @@ async def find_and_process(
         tg.create_task(producer())
         tg.create_task(resolver())
         consumer_task = tg.create_task(consumer())
-        if do_cache_writes:
+        if opt.do_cache_writes:
             tg.create_task(cacher())
 
     results = consumer_task.result()
-    assert_extraction_dates_consistent(results)
+    assert_homogeneous_extract_hash(results)
     return results
 
 

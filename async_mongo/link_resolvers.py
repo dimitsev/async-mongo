@@ -3,12 +3,14 @@ import asyncio
 import re
 import contextlib
 
-import pymongo.asynchronous.mongo_client
+import pymongo
 # import gridfs
 # import bson
 
 from .encoding import mongo_decode_sync
 from .options import Options
+from .extract_fns.tweezers import tweezer_pic_pattern
+from .cache import CacheError
 
 
 class LinkResolverDummy:
@@ -60,10 +62,21 @@ def get_link_resolver(opt: Options) -> type:
     In that mode, missing entries raise `KeyError` (no `extract_fn` fallback)
     and the latest `date` is attached to the doc as `_extraction_date`."""
 
-    tweezer_pic_pattern = re.compile(r"tweezer_pic_(?P<index>\d+)_(?P<camera>\w+)")
+    tweezer_pic_match = re.compile(tweezer_pic_pattern).fullmatch
     tweezer_pic_camera = {cam: (opt.tweezer_pic_camera in ["all", cam]) for cam in ["bottom", "top"]}
     tweezer_pic_excl_filtering = any(len(l) > 0 for l in opt.tweezer_pic_exclude.values())
     tweezer_pic_incl_filtering = any(len(l) > 0 for l in opt.tweezer_pic_include.values())
+
+    cache_pipeline_date_mode = [
+        # {"$match": ...}, # filter
+        {"$sort": {"date": -1}}, # newest first
+        {"$group": {
+            "_id": "$picture_key",
+            "extracted": {"$first": "$extracted"},
+            "extract_hash": {"$first": "$extract_hash"},
+        }},
+        {"$unset": "_id"}, # drop groupby-id field
+    ]
 
     class LinkResolver:
 
@@ -135,10 +148,9 @@ def get_link_resolver(opt: Options) -> type:
             other_pic_keys = []
             
             for k in picture_keys:
-                tweezer_pic_match = tweezer_pic_pattern.fullmatch(k)
                 
-                if bool(tweezer_pic_match):
-                    idx, cam = tweezer_pic_match.group("index", "camera")
+                if (m := tweezer_pic_match(k)):
+                    idx, cam = m.group("index", "camera")
                     if tweezer_pic_excl_filtering:
                         if int(idx) in opt.tweezer_pic_exclude[cam]:
                             continue
@@ -159,65 +171,52 @@ def get_link_resolver(opt: Options) -> type:
             tweezer_pic_keys: list[str],
         ) -> tuple[dict, list[str]]:
 
-            if opt.cache_lookup_latest:
-                cursor = await self.cache_coll.aggregate([
-                    {"$match": {
-                        "pictures_id": doc["_pictures_id"],
-                        "picture_key": {"$in": tweezer_pic_keys},
-                    }},
-                    {"$sort": {"date": -1}},
-                    {"$group": {
-                        "_id": "$picture_key",
-                        "extracted": {"$first": "$extracted"},
-                        "date": {"$first": "$date"},
-                    }},
-                ])
-                cache_docs = await cursor.to_list()
+            if opt.cache_lookup_latest: # ignore "extract_hash", just get newest cache doc per pic
+                
+                filt = {"$match": {
+                    "pictures_id": doc["_pictures_id"],
+                    "picture_key": {"$in": tweezer_pic_keys},
+                }}
+                cache_docs = await self.cache_coll.aggregate([filt]+cache_pipeline_date_mode).to_list()
 
-                returned_keys = {c["_id"] for c in cache_docs}
-                missing = [k for k in tweezer_pic_keys if k not in returned_keys]
-                if missing:
-                    raise KeyError(
-                        f"cache_lookup_latest mode: no cache entries found for "
-                        f"picture_keys={missing} of pictures_id={doc['_pictures_id']}"
-                    )
-
-                dates = {c["date"] for c in cache_docs}
-                if len(dates) != 1:
-                    raise ValueError(
-                        f"cache_lookup_latest mode: cache entries for "
-                        f"pictures_id={doc['_pictures_id']} have inconsistent dates: {dates}"
-                    )
-
-                doc["_extraction_date"] = next(iter(dates))
+                if len(cache_docs) != len(tweezer_pic_keys):
+                    raise CacheError("Cache entries missing, you need to pass `extract_fn_kwargs[\"rois\"]`.")
+                
+                doc["extract_hash"] = cache_docs[0]["extract_hash"]
 
                 for c_doc in cache_docs:
+                    if doc["extract_hash"] != c_doc["extract_hash"]:
+                        raise CacheError("Cache entries have inhomogeneous \"extract_hash\", you need to pass `extract_fn_kwargs[\"rois\"]`.")
                     extracted = mongo_decode_sync(c_doc["extracted"])
                     for k, v in extracted.items():
                         doc[k] = v
 
                 return doc, []
+            
+            else: # match "extract_hash", should get 0 or 1 cache doc per pic
 
-            cache_docs = await self.cache_coll.find(
-                filter = {
-                    "pictures_id": doc["_pictures_id"],
-                    "picture_key": {"$in": tweezer_pic_keys},
-                    "extract_hash": opt.extract_hash,
-                },
-                projection = {"_id": False, "picture_key": True, "extracted": True},
-            ).to_list()
+                cache_docs = await self.cache_coll.find(
+                    filter = {
+                        "pictures_id": doc["_pictures_id"],
+                        "picture_key": {"$in": tweezer_pic_keys},
+                        "extract_hash": opt.extract_hash,
+                    },
+                    projection = {"_id": False, "picture_key": True, "extracted": True},
+                ).to_list()
 
-            assert len(cache_docs) <= len(tweezer_pic_keys), f"tweezer_pic_keys = {tweezer_pic_keys},\ncache_docs = {cache_docs}"
+                if len(cache_docs) > len(tweezer_pic_keys):
+                    raise CacheError(f"Too many cache docs: tweezer_pic_keys = {tweezer_pic_keys},\ncache_docs = {cache_docs}")
+                    # this would mean multiple writes of the same cache doc, i.e. a code bug
 
-            cache_hits = []
-            for c_doc in cache_docs:
-                cache_hits.append(c_doc["picture_key"])
-                extracted = mongo_decode_sync(c_doc["extracted"])
-                for k, v in extracted.items():
-                    doc[k] = v
+                cache_hits = []
+                for c_doc in cache_docs:
+                    cache_hits.append(c_doc["picture_key"])
+                    extracted = mongo_decode_sync(c_doc["extracted"])
+                    for k, v in extracted.items():
+                        doc[k] = v
+                
+                cache_misses = [k for k in tweezer_pic_keys if k not in cache_hits]
 
-            cache_misses = [k for k in tweezer_pic_keys if k not in cache_hits]
-
-            return doc, cache_misses
+                return doc, cache_misses
     
     return LinkResolver

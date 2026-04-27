@@ -4,7 +4,11 @@ import re
 import numpy as np
 
 
-def get_extract_roi(
+mot_pic_pattern = r"pictures\.mot_pic"
+bkg_pic_pattern = r"pictures\.background_pic"
+
+
+def get_extract_mot(
     imaging_type: typing.Literal["absorption", "fluorescence"],
     x0: int = 0,
     y0: int = 0,
@@ -13,9 +17,9 @@ def get_extract_roi(
     keep_pictures: bool = True,
 ) -> typing.Callable:
     
-    r"""Returns a per-picture extractor `(doc, pic_key) -> extracted_snapshot`.
-    The returned callable carries a `.matches(key)` helper for `process_fn` to
-    iterate over pic keys without knowing the regex."""
+    r"""Returns a per-picture extractor `(doc, pic_key) -> extracted_dict`.
+    The returned callable carries a `.matches(key)` helper for `process_fn`
+    to iterate over pic keys without knowing the regex."""
 
     if imaging_type == "absorption":
         def fn(img1, img2):
@@ -26,10 +30,10 @@ def get_extract_roi(
     else:
         raise ValueError(f"unknown imaging_type: {imaging_type}")
 
-    mot_pic_pattern = re.compile(r"pictures\.mot_pic")
+    mot_pic_match = re.compile(mot_pic_pattern).fullmatch
 
     def matches(key: str) -> tuple[bool, dict]:
-        return bool(mot_pic_pattern.fullmatch(key)), {}
+        return bool(mot_pic_match(key)), {}
 
     def extract_fn(doc: dict, pic_key: str) -> tuple[dict, dict]:
 
@@ -39,19 +43,13 @@ def get_extract_roi(
         bkg = doc["pictures.background_pic"].astype(np.float64)
 
         analyzed = fn(mot, bkg)
-        roi_image = analyzed[y0:y0+h, x0:x0+w]
-        counts = float(np.sum(roi_image))
+        mot_image = analyzed[y0:y0+h, x0:x0+w]
+        counts = float(np.sum(mot_image))
 
-        extracted = {
-            "pictures.roi_image": roi_image,
-            "roi_counts": counts,
+        return {
+            "mot_image": mot_image,
+            "mot_counts": counts,
         }
-
-        if not keep_pictures:
-            del doc[pic_key]
-            del doc["pictures.background_pic"]
-
-        return doc|extracted, extracted
 
     extract_fn.matches = matches
 

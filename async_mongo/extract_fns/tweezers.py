@@ -7,6 +7,11 @@ import numba
 import skimage
 
 
+tweezer_pic_pattern = r"tweezer_pic(?P<suffix>_(?P<index>\d+)_(?P<camera>\w+))"
+rois_pattern = r"rois(?P<suffix>_(?P<index>\d+)_(?P<camera>\w+))"
+sums_pattern = r"sums(?P<suffix>_(?P<index>\d+)_(?P<camera>\w+))"
+
+
 class RoiError(IndexError):
     pass
 
@@ -29,19 +34,6 @@ def roi_sums(
     return out
 
 
-def _add_keys_sums_only(
-    doc: dict,
-    image: np.ndarray,
-    suffix: str,
-    rois_arr: np.ndarray,
-    bkg_val: int|float,
-) -> tuple[dict, dict]:
-    extracted = {
-        "sums"+suffix: roi_sums(image, rois_arr, bkg_val),
-    }
-    return doc|extracted, extracted
-
-
 @numba.jit("float64[:,:,:](float64[:,:], int64[:,:])", nopython=True, nogil=True, cache=True, boundscheck=True)
 def roi_cutouts(
     image: np.ndarray,
@@ -60,33 +52,40 @@ def roi_cutouts(
     return out
 
 
-def _add_keys_homog(
-    doc: dict,
+def _extract_roi_sums(
     image: np.ndarray,
     suffix: str,
     rois_arr: np.ndarray,
     bkg_val: int|float,
-) -> tuple[dict, dict]:
+) -> dict:
+    return {
+        "sums"+suffix: roi_sums(image, rois_arr, bkg_val),
+    }
+
+
+def _extract_rois_homog(
+    image: np.ndarray,
+    suffix: str,
+    rois_arr: np.ndarray,
+    bkg_val: int|float,
+) -> dict:
     v = roi_cutouts(image, rois_arr) - bkg_val
-    extracted = {
+    return {
         "rois"+suffix: v,
         "sums"+suffix: v.sum(axis=(1,2)),
     }
-    return doc|extracted, extracted
 
 
-def _add_keys_inhomog(
-    doc: dict,
+def _extract_rois_inhomog(
     image: np.ndarray,
     suffix: str,
     rois_arr: np.ndarray,
     bkg_val: int|float,
-) -> tuple[dict, dict]:
-    extracted = {
+) -> dict:
+    return {
         "rois"+suffix: [image[y0:y1,x0:x1] - bkg_val for x0, x1, y0, y1 in rois_arr],
         "sums"+suffix: roi_sums(image, rois_arr, bkg_val),
     }
-    return doc|extracted, extracted
 
 
 def get_extract_tweezers(
@@ -97,11 +96,9 @@ def get_extract_tweezers(
     psf: dict[str, np.ndarray] = None, # e.g. {"bottom": array0, "top": array1}
 ) -> typing.Callable:
     
-    r"""Returns a per-picture extractor `(doc, pic_key) -> (doc, extracted)`.
-    `doc` is what reaches the user; `extracted` is the subset of newly added
-    keys, used for cache writes. The returned callable carries a
-    `.matches(key)` helper for `process_fn` to iterate over tweezer pic keys
-    without knowing the regex."""
+    r"""Returns a per-picture extractor `(doc, pic_key) -> extracted_dict`.
+    The returned callable carries a `.matches(key)` helper for `process_fn`
+    to iterate over tweezer pic keys without knowing the regex."""
 
     rois = {k: v.astype(np.int64) for k, v in rois.items() if v is not None}
 
@@ -115,51 +112,51 @@ def get_extract_tweezers(
     else:
         bkg_img = {}
 
-    add_key_funcs = {}
+    extract_fns = {}
     for cam in rois.keys():
         x0, x1, y0, y1 = rois[cam].T
         h = y1 - y0
         w = x1 - x0
         if h.min() == h.max() and w.min() == w.max():
-            fn = _add_keys_homog
+            fn = _extract_rois_homog
         else:
-            fn = _add_keys_inhomog
-        add_key_funcs[cam] = functools.partial(fn, rois_arr=rois[cam], bkg_val=bkg_val[cam])
+            fn = _extract_rois_inhomog
+        extract_fns[cam] = functools.partial(fn, rois_arr=rois[cam], bkg_val=bkg_val[cam])
 
-    tweezer_pic_pattern = re.compile(r"pictures\.tweezer_pic(?P<suffix>_\d+_(?P<camera>\w+))")
+    tweezer_pic_match = re.compile(tweezer_pic_pattern).fullmatch
 
     def matches(key: str) -> tuple[bool, dict]:
-        m = tweezer_pic_pattern.fullmatch(key)
-        if bool(m) and m.group("camera") in add_key_funcs.keys():
+        m = tweezer_pic_match(key)
+        if m and m.group("camera") in extract_fns.keys():
             return True, m.groupdict()
         else:
             return False, {}
 
-    def extract_fn(doc: dict, pic_key: str, *, suffix: str, camera: str) -> tuple[dict, dict]:
+    def extract_fn(image: np.ndarray, pic_key: str, *, suffix: str, camera: str) -> dict:
 
         r"""Requires `match(pic_key)[0] == True`.
         Keyword arguments (after `*`) are supplied by `**match(pic_key)[1]`."""
 
-        image = doc[pic_key].astype(np.float64)
+        img = image.astype(np.float64)
 
         if camera in bkg_img:
-            image = image - bkg_img[camera]
+            img = img - bkg_img[camera]
 
         if deconvolve_psf:
-            image = skimage.restoration.richardson_lucy(image, psf[camera], num_iter=10, clip=False)
+            img = skimage.restoration.richardson_lucy(img, psf[camera], num_iter=10, clip=False)
 
-        if image.dtype != np.float64:
-            image = image.astype(np.float64)
+        if img.dtype != np.float64:
+            img = img.astype(np.float64)
         
         try:
-            doc, extracted = add_key_funcs[camera](doc, image, suffix)
+            extracted = extract_fns[camera](img, suffix)
         except IndexError as e:
-            img_msg = f"{pic_key} has shape (Y={image.shape[0]}, X={image.shape[1]}); "
+            img_msg = f"{pic_key} has shape (Y={img.shape[0]}, X={img.shape[1]}); "
             x0, x1, y0, y1 = rois[camera].T
             rois_msg = f"rois[\"{camera}\"] has ranges Y={y0.min()}...{y1.max()}; X={x0.min()}...{x1.max()}"
             raise RoiError(img_msg + rois_msg) from e
 
-        return doc, extracted
+        return extracted
 
     extract_fn.matches = matches
 

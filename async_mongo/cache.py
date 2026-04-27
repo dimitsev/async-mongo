@@ -3,16 +3,25 @@ import asyncio
 import datetime
 
 import pymongo
+import bson
 
 from .encoding import mongo_encode_sync
 from .options import Options
+from .extract_fns.tweezers import tweezer_pic_pattern
+
+
+class CacheError(Exception):
+    pass
 
 
 class _ShotCompleted:
+
     r"""Sentinel marker pushed onto `cache_queue` after a document's pic_keys
     have all been sunk. Lets `cache_writer` tick a per-document progress bar
     without counting pictures."""
+    
     __slots__ = ("had_writes",)
+    
     def __init__(self, had_writes: bool):
         self.had_writes = had_writes
 
@@ -29,7 +38,12 @@ def get_cache_sink(
     The returned callable has a `shot_done(had_writes)` attribute that pushes
     a per-shot-document completion marker onto the same queue."""
 
-    def cache_sink(pictures_id, pic_key: str, extracted: dict) -> None:
+    def cache_sink(
+        pictures_id: bson.objectid.ObjectId,
+        pic_key: str,
+        extracted: dict,
+    ) -> None:
+    
         doc = {
             "pictures_id": pictures_id,
             "picture_key": pic_key.removeprefix("pictures."),
@@ -45,6 +59,27 @@ def get_cache_sink(
     cache_sink.shot_done = shot_done
 
     return cache_sink
+
+
+def get_extract_CacheError(*args, **kwargs) -> typing.Callable:
+
+    tweezer_pic_match = re.compile(tweezer_pic_pattern).fullmatch
+
+    def matches(key: str) -> tuple[bool, dict]:
+        return bool(tweezer_pic_match(key)), {}
+
+    def extract_fn(doc: dict, pic_key: str):
+        raise CacheError("A doc-key matched, even though `LinkResolver.apply_cache` should have already raised. You need to check the code logic for bugs!")
+
+    extract_fn.matches = matches
+
+    return extract_fn
+
+
+def assert_homogeneous_extract_hash(docs: list[dict]) -> None:
+    hashes = {d.get("extract_hash") for d in docs}
+    if len(hashes) > 1:
+        raise CacheError("Exp. shots have inhomogeneous \"extract_hash\", you need to pass `extract_fn_kwargs[\"rois\"]`.")
 
 
 def get_cache_writer(

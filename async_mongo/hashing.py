@@ -44,12 +44,8 @@ def compute_extract_hash(
 
     source_file = inspect.getfile(extract_fn_factory)
     with open(source_file, "rb") as f:
-        source = f.read()
+        source_blob = f.read()
 
-    blob = _canonicalize_for_hash(extract_fn_kwargs)
+    kwargs_blob = _canonicalize_for_hash(extract_fn_kwargs)
 
-    h = hashlib.sha256()
-    h.update(source)
-    h.update(b"|")
-    h.update(blob)
-    return h.hexdigest()[:16]
+    return hashlib.sha256(source_blob + b"|" + kwargs_blob).hexdigest()[:16]
