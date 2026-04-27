@@ -87,7 +87,7 @@ async def link_resolver_apply_cache(
             {"$match": {
                 "pictures_id": doc["pictures"],
                 "picture_key": {"$in": tweezer_pic_keys},
-            }}
+            }},
             {"$sort": {"date": -1}}, # newest first
             {"$group": {
                 "_id": "$picture_key",
