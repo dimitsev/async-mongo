@@ -14,6 +14,79 @@ class CacheError(Exception):
     pass
 
 
+def get_extract_CacheError(*args, **kwargs) -> typing.Callable:
+
+    def matches(key: str) -> tuple[bool, dict]:
+        return bool(tweezer_pic_match(key)), {}
+
+    def extract_fn(doc: dict, pic_key: str):
+        raise CacheError("A doc-key matched, even though `LinkResolver.apply_cache` should have already raised. You need to check the code logic for bugs!")
+
+    extract_fn.matches = matches
+
+    return extract_fn
+
+
+async def link_resolver_apply_cache(
+    cache_coll: pymongo.asynchronous.collection.AsyncCollection,
+    opt: Options,
+    doc: dict, # raw document from exp. shot collection
+    tweezer_pic_keys: list[str], # to be looked up in cache
+) -> tuple[dict, list[str]]:
+
+    if opt.cache_lookup_latest: # ignore "extract_hash", just get newest cache doc per pic
+
+        cache_docs = await cache_coll.aggregate([
+            {"$match": {
+                "pictures_id": doc["pictures"],
+                "picture_key": {"$in": tweezer_pic_keys},
+            }}
+            {"$sort": {"date": -1}}, # newest first
+            {"$group": {
+                "_id": "$picture_key",
+                "extracted": {"$first": "$extracted"},
+                "extract_hash": {"$first": "$extract_hash"},
+            }},
+            {"$unset": "_id"}, # drop groupby-id field
+        ]).to_list()
+
+        if len(cache_docs) != len(tweezer_pic_keys):
+            raise CacheError("Cache entries missing, you need to pass `extract_fn_kwargs[\"rois\"]`.")
+        
+        doc["extract_hash"] = cache_docs[0]["extract_hash"]
+
+        for c_doc in cache_docs:
+            if c_doc["extract_hash"] != doc["extract_hash"]:
+                raise CacheError("Cache entries have inhomogeneous \"extract_hash\", you need to pass `extract_fn_kwargs[\"rois\"]`.")
+            doc |= mongo_decode_sync(c_doc["extracted"])
+
+        return doc, []
+    
+    else: # match "extract_hash", should get 0 or 1 cache doc per pic
+
+        cache_docs = await cache_coll.find(
+            filter = {
+                "pictures_id": doc["pictures"],
+                "picture_key": {"$in": tweezer_pic_keys},
+                "extract_hash": opt.extract_hash,
+            },
+            projection = {"_id": False, "picture_key": True, "extracted": True},
+        ).to_list()
+
+        if len(cache_docs) > len(tweezer_pic_keys):
+            raise CacheError(f"Too many cache docs: tweezer_pic_keys = {tweezer_pic_keys},\ncache_docs = {cache_docs}")
+            # this would mean multiple writes of the same cache doc, i.e. a code bug
+
+        cache_hits = []
+        for c_doc in cache_docs:
+            cache_hits.append(c_doc["picture_key"])
+            doc |= mongo_decode_sync(c_doc["extracted"])
+        
+        cache_misses = [k for k in tweezer_pic_keys if k not in cache_hits]
+
+        return doc, cache_misses
+
+
 class _ShotCompleted:
 
     r"""Sentinel marker pushed onto `cache_queue` after a document's pic_keys
@@ -59,25 +132,6 @@ def get_cache_sink(
     cache_sink.shot_done = shot_done
 
     return cache_sink
-
-
-def get_extract_CacheError(*args, **kwargs) -> typing.Callable:
-
-    def matches(key: str) -> tuple[bool, dict]:
-        return bool(tweezer_pic_match(key)), {}
-
-    def extract_fn(doc: dict, pic_key: str):
-        raise CacheError("A doc-key matched, even though `LinkResolver.apply_cache` should have already raised. You need to check the code logic for bugs!")
-
-    extract_fn.matches = matches
-
-    return extract_fn
-
-
-def assert_homogeneous_extract_hash(docs: list[dict]) -> None:
-    hashes = {d.get("extract_hash") for d in docs}
-    if len(hashes) > 1:
-        raise CacheError("Exp. shots have inhomogeneous \"extract_hash\", you need to pass `extract_fn_kwargs[\"rois\"]`.")
 
 
 def get_cache_writer(
@@ -155,3 +209,9 @@ def get_cache_writer(
                     batch, shot_writes = flush_update_reset(batch, shot_writes)
 
     return cache_writer
+
+
+def assert_homogeneous_extract_hash(docs: list[dict]) -> None:
+    hashes = {d.get("extract_hash") for d in docs}
+    if len(hashes) > 1:
+        raise CacheError("Exp. shots have inhomogeneous \"extract_hash\", you need to pass `extract_fn_kwargs[\"rois\"]`.")
