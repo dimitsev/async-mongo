@@ -31,6 +31,18 @@ FRAME_HEADER = struct.Struct(FRAME_HEADER_FORMAT)
 
 CLIENT_INACTIVITY_TIMEOUT = 2.0  # seconds; activity is measured by `get_progress`
 
+_SERVER_OWNED_KEYS = [
+    "n_semaphore_resolver",
+    "n_threads_consumer",
+    "n_semaphore_cache_writer",
+    "n_threads_client",
+    "loading_queue_size",
+    "processing_queue_size",
+    "stream_queue_size",
+    "transfer_buffer_size",
+    "cache_writer_batch_size",
+]
+
 
 def _new_progress() -> dict:
     return {
@@ -69,6 +81,7 @@ class ProcessingService:
         self._loop = loop
         self._runs: dict[str, Run] = {}
         self._n_bytes_run_id = len(self._new_run_id())
+        self._server_opt = Options.m1()
 
 
     def _new_run_id(self) -> str:
@@ -170,6 +183,21 @@ class ProcessingService:
         extract_fn_kwargs: dict,
         find_kwargs: dict,
     ) -> dict:
+
+        overridden = {
+            k: (opts[k], self._server_opt[k])
+            for k in _SERVER_OWNED_KEYS if opts[k] != self._server_opt[k]
+        }
+        
+        if overridden:
+            log.info(
+                "start: overrode %d client-supplied opt(s): %s",
+                len(overridden),
+                ", ".join(f"{k}: {c!r}->{s!r}" for k, (c, s) in overridden.items()),
+            )
+        
+        for k in _SERVER_OWNED_KEYS:
+            opts[k] = self._server_opt[k]
 
         opt = Options(**opts)
 
