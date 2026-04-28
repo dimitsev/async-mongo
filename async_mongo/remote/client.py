@@ -76,7 +76,7 @@ class MongoStreamerClient:
         frame_header = struct.Struct(run_config["frame_header_format"])
         
         doc_queue = asyncio.Queue()
-        parser_done = asyncio.Event()
+        receiver_done = asyncio.Event()
 
         with contextlib.ExitStack() as stack:
             server_prefix = f"[{opt.rpc_host}:{opt.rpc_port}] "
@@ -87,9 +87,9 @@ class MongoStreamerClient:
             transfer_bar = stack.enter_context(tqdm_bar("[localhost] transfer (docs)", len(bars), opt.show_transfer_progress))
 
             async def poller():
-                while not parser_done.is_set():
-                    progress = await self.rpc_client.get_progress(run_id)
 
+                def poll_and_update() -> dict:
+                    progress = await self.rpc_client.get_progress(run_id)
                     for worker_name, bar in bars.items():
                         bar.n = progress[worker_name]
                         if worker_name in bar_postfix_keys:
@@ -98,14 +98,18 @@ class MongoStreamerClient:
                                 refresh=False,
                             )
                         bar.refresh()
-
+                    return progress
+                
+                while not receiver_done.is_set():
+                    progress = poll_and_update()
                     if progress["error"] is not None:
                         raise RemoteException(progress["error"])
-                    
                     try:
-                        await asyncio.wait_for(parser_done.wait(), timeout=opt.progress_interval)
+                        await asyncio.wait_for(receiver_done.wait(), timeout=opt.progress_interval)
                     except asyncio.TimeoutError:
                         pass
+                
+                poll_and_update()
 
             async def receiver():
                 try:
@@ -121,6 +125,7 @@ class MongoStreamerClient:
                     await doc_queue.put(None)
                     stream_writer.close()
                     await stream_writer.wait_closed()
+                    receiver_done.set()
 
             async def parser():
                 tqdm_lock = threading.Lock()
@@ -145,16 +150,13 @@ class MongoStreamerClient:
                             if doc_pickled is None:
                                 break
                             tasks.append(tg.create_task(run_in_thread(doc_pickled)))
-                    results = [t.result() for t in tasks]
-                
-                parser_done.set()
-                return results
+                    return [t.result() for t in tasks]
             
             async with asyncio.TaskGroup() as tg:
                 tg.create_task(poller())
                 tg.create_task(receiver())
                 parser_task = tg.create_task(parser())
-            
+
             return parser_task.result()
 
 
