@@ -108,9 +108,10 @@ class Options:
     n_threads_client: int = 1 # [ONLY REMOTE] threads read out TCP connection
 
     ### limits on memory usage (0 means unlimited) ###
-    loading_queue_size: int = 0 # in documents, from doc_collection
+    loading_queue_size: int = 1000 # in documents, from doc_collection
     processing_queue_size: int = 1000 # in documents, from pic_collection and cache_collection
     stream_queue_size: int = 1000 # [ONLY REMOTE] in documents, final results
+    cache_queue_size: int = 1000 # in documents, from `process_fn` to `cache_writer`
     transfer_buffer_size: int = 10 * 1024**2 # [ONLY REMOTE] in Bytes, streamed to client via TCP connection
 
     ### cache writer batching ###

@@ -39,6 +39,7 @@ _SERVER_OWNED_KEYS = [
     "loading_queue_size",
     "processing_queue_size",
     "stream_queue_size",
+    "cache_queue_size",
     "transfer_buffer_size",
     "cache_writer_batch_size",
 ]
@@ -290,8 +291,8 @@ class ProcessingService:
 
         if opt.do_cache_writes:
             cache_coll = mongo[opt.database][opt.cache_collection]
-            cache_queue = asyncio.Queue()
-            cache_sink = get_cache_sink(loop=loop, cache_queue=cache_queue, opt=opt)
+            cache_queue = asyncio.Queue(maxsize=opt.cache_queue_size)
+            cache_sink = get_cache_sink(loop=loop, cache_queue=cache_queue, opt=opt, cancel_signal=run.client_gone)
 
         link_resolver = get_link_resolver(opt)
 
