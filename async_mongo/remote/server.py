@@ -438,9 +438,9 @@ def serve(
 def _cli():
     parser = argparse.ArgumentParser(description="async_mongo NAS processing server")
     parser.add_argument("--rpc-bind", default="0.0.0.0", help="RPC bind address (default: 0.0.0.0)")
-    parser.add_argument("--rpc-port", type=int, default=5000, help="RPC port (default: 5000)")
+    parser.add_argument("--rpc-port", type=int, default=5555, help="RPC port (default: 5555)")
     parser.add_argument("--stream-bind", default="0.0.0.0", help="Stream bind address (default: 0.0.0.0)")
-    parser.add_argument("--stream-port", type=int, default=5001, help="Stream port (default: 5001)")
+    parser.add_argument("--stream-port", type=int, default=5556, help="Stream port (default: 5556)")
     parser.add_argument("--log-file", default=str(DEFAULT_LOG_PATH), help=f"Log file path (default: {DEFAULT_LOG_PATH})")
     args = parser.parse_args()
     serve(

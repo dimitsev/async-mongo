@@ -78,8 +78,8 @@ class Options:
 
     ### sipyco RPC server ###
     rpc_host: str = None # [ONLY REMOTE]
-    rpc_port: int = 5000 # [ONLY REMOTE]
-    stream_port: int = 5001 # [ONLY REMOTE] for TCP-streaming of results which bypasses pyon
+    rpc_port: int = 5555 # [ONLY REMOTE]
+    stream_port: int = 5556 # [ONLY REMOTE] for TCP-streaming of results which bypasses pyon
 
     ### `get_link_resolver` arguments (ignored if `link_resolver` is provided) ###
     tweezer_pic_camera: typing.Literal["all", "bottom", "top"] = "all" # **only** this camera's pictures are kept
