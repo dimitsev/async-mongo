@@ -49,7 +49,7 @@ libraries: they live in the image, not in the container.
    cd /volume1/docker/async-mongo/docker
    sudo docker-compose build
    sudo docker-compose up -d
-   sudo docker-compose logs -f
+   sudo tail -f logs/server.log
    ```
 
 The first build takes a few minutes (numba/llvmlite + scikit-image are
@@ -123,7 +123,8 @@ silently never get installed.
 | Stop and remove the container           | `sudo docker-compose down`                                 |
 | Restart the server (keep container)     | `sudo docker-compose restart`                              |
 | Recreate the container (keep image)     | `sudo docker-compose up -d --force-recreate`               |
-| View live logs                          | `sudo docker-compose logs -f`                              |
+| View live server logs                   | `sudo tail -f /volume1/docker/async-mongo/docker/logs/server.log` |
+| View container output (startup, pip)    | `sudo docker-compose logs -f`                              |
 | Shell inside the container              | `sudo docker-compose exec async-mongo-server bash`         |
 | Inspect installed package versions      | `sudo docker-compose exec async-mongo-server pip list`     |
 | Force a clean image rebuild             | `sudo docker-compose build --no-cache`                     |
