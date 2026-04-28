@@ -40,12 +40,22 @@ def compute_extract_hash(
     Python source file of `extract_fn_factory` (so any edit to its file
     busts the cache) and a canonicalized repr of `extract_fn_kwargs`
     (which are passed to `extract_fn_factory`) into a single hash. Keeping
-    this as one combined hash keeps the cache collection's index small."""
+    this as one combined hash keeps the cache collection's index small.
+
+    Default-valued parameters of `extract_fn_factory` that the caller
+    omitted are filled in before canonicalization, so omitting a kwarg
+    hashes identically to explicitly passing its default."""
 
     source_file = inspect.getfile(extract_fn_factory)
     with open(source_file, "rb") as f:
         source_blob = f.read()
 
-    kwargs_blob = _canonicalize_for_hash(extract_fn_kwargs)
+    default_kwargs = {
+        name: param.default
+        for name, param in inspect.signature(extract_fn_factory).parameters.items()
+        if param.default is not inspect.Parameter.empty
+    }
+
+    kwargs_blob = _canonicalize_for_hash(default_kwargs|extract_fn_kwargs)
 
     return hashlib.sha256(source_blob + b"|" + kwargs_blob).hexdigest()[:16]
