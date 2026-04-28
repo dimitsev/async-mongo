@@ -28,6 +28,8 @@ def get_overrides() -> dict:
 
     if (env_host := os.environ.get("ASYNC_MONGO_HOST")):
         overrides["mongo_host"] = env_host
+        # see `m1@m1-computing-1:~/jupyterhub/docker-compose.yml`
+        # which sets `environment: ASYNC_MONGO_HOST: "192.168.0.2"`
     
     return overrides
 

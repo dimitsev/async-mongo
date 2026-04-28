@@ -164,9 +164,13 @@ async def load_remote(
     opt: Options,
     extract_fn_kwargs: dict,
     find_kwargs: dict,
+    forbid_remote_mongo: bool = True,
 ) -> list[dict]:
     
     r"""server.py must be running on NAS!"""
+
+    if forbid_remote_mongo and opt.mongo_host != "localhost":
+        raise ValueError("If the RPC server is not running on the same machine as mongo, just use `load_local()`.")
 
     async with MongoStreamerClient(opt=opt) as client:
         return await client.run(
