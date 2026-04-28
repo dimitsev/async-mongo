@@ -29,7 +29,7 @@ log = logging.getLogger("async_mongo.server")
 FRAME_HEADER_FORMAT = "!I"
 FRAME_HEADER = struct.Struct(FRAME_HEADER_FORMAT)
 
-CLIENT_INACTIVITY_TIMEOUT = 1.0  # seconds; activity is measured by `get_progress`
+CLIENT_INACTIVITY_TIMEOUT = 5.0  # seconds; activity is measured by `get_progress`
 
 _SERVER_OWNED_KEYS = [
     "n_semaphore_resolver",
