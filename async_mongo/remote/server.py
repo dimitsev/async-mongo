@@ -154,7 +154,7 @@ class ProcessingService:
                 await asyncio.sleep(max(0.1, time_until_cancel))
             
             if run.task.done() and not run.stream_open:
-                log.info("aborter: exiting naturally, run_id=%s", run.run_id)
+                log.info("aborter: exited naturally, run_id=%s", run.run_id)
                 return
             
             run.client_active = False
