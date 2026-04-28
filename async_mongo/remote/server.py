@@ -184,11 +184,12 @@ class ProcessingService:
         find_kwargs: dict,
     ) -> dict:
 
-        overridden = {
-            k: (opts[k], self._server_opt[k])
-            for k in _SERVER_OWNED_KEYS if opts[k] != self._server_opt[k]
-        }
-        
+        overridden = {}
+        for k in _SERVER_OWNED_KEYS:
+            server_value = getattr(self._server_opt, k)
+            if opts[k] != server_value:
+                overridden[k] = (opts[k], server_value)
+
         if overridden:
             log.info(
                 "start: overrode %d client-supplied opt(s): %s",
@@ -197,7 +198,7 @@ class ProcessingService:
             )
         
         for k in _SERVER_OWNED_KEYS:
-            opts[k] = self._server_opt[k]
+            opts[k] = getattr(self._server_opt, k)
 
         opt = Options(**opts)
 
