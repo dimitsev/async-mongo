@@ -10,7 +10,7 @@ import time
 import traceback
 import typing
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, Future, FIRST_COMPLETED, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,7 +29,7 @@ log = logging.getLogger("async_mongo.server")
 FRAME_HEADER_FORMAT = "!I"
 FRAME_HEADER = struct.Struct(FRAME_HEADER_FORMAT)
 
-CLIENT_INACTIVITY_TIMEOUT = 2.0  # seconds; activity is measured by `get_progress`
+CLIENT_INACTIVITY_TIMEOUT = 1.0  # seconds; activity is measured by `get_progress`
 
 _SERVER_OWNED_KEYS = [
     "n_semaphore_resolver",
@@ -73,6 +73,9 @@ class Run:
     last_client_activity: float = field(default_factory=time.monotonic)
     client_active: bool = True
     stream_open: bool = False
+    # one-shot signal completed by `_aborter` so consumer threads stuck on
+    # `stream_queue.put` can wake instantly instead of polling
+    client_gone: Future = field(default_factory=Future)
 
 
 class ProcessingService:
@@ -158,6 +161,7 @@ class ProcessingService:
                 return
             
             run.client_active = False
+            run.client_gone.set_result(None) # wakes consumer threads waiting on `stream_queue.put`
             log.warning("aborter: client inactive >%.1fs, cancelling run_id=%s", CLIENT_INACTIVITY_TIMEOUT, run.run_id)
 
             if not run.task.done():
@@ -165,8 +169,9 @@ class ProcessingService:
                 while not run.task.done():
                     try:
                         await asyncio.wait_for(run.stream_queue.get(), timeout=0.5)
-                        # any consumer thread stuck on `run.stream_queue.put()`
-                        # blocks ThreadPoolExecutor's `shutdown(wait=True)`
+                        # drain so `_run`'s `finally: stream_queue.put(None)`
+                        # doesn't block on a full queue (which would leave
+                        # `run.task` not-done and stall this aborter loop)
                     except asyncio.TimeoutError:
                         pass
 
@@ -339,7 +344,11 @@ class ProcessingService:
 
             def process_and_append(doc: dict):
                 doc_pickled = pickle.dumps(process_fn(doc))
-                asyncio.run_coroutine_threadsafe(run.stream_queue.put(doc_pickled), loop).result()
+                put_fut = asyncio.run_coroutine_threadsafe(run.stream_queue.put(doc_pickled), loop)
+                done, _ = wait([put_fut, run.client_gone], return_when=FIRST_COMPLETED)
+                if put_fut not in done:
+                    put_fut.cancel() # `client_gone` fired first; client is dead, drop this doc
+                    return
                 with run.lock:
                     run.progress["consumer"] += 1
             
