@@ -14,15 +14,15 @@ The repo root is bind-mounted into the container at
 the container) are visible immediately on the other side.
 
 `docker/` (this directory) is the Compose project root. All
-`docker compose ...` commands are run from here. There are only two
-configuration files — `Dockerfile` (image build) and `compose.yml`
-(runtime). The container's start command lives inline in `compose.yml`.
+`docker-compose ...` commands are run from here. There are only two
+configuration files — `Dockerfile` (image build) and `compose.yaml`
+(runtime). The container's start command lives inline in `compose.yaml`.
 
 ## Persistence model
 
 Heavy dependencies (numba/llvmlite, scikit-image, numpy, pymongo,
 sipyco, ...) are baked into the Docker image during
-`docker compose build`. The package source lives on the host
+`docker-compose build`. The package source lives on the host
 filesystem and is bind-mounted in. On every container start, the
 container's start command re-runs `pip install -e . --no-deps`, which
 is essentially free — it just re-registers the editable install and
@@ -47,9 +47,9 @@ libraries: they live in the image, not in the container.
 
    ```bash
    cd /volume1/docker/async-mongo/docker
-   sudo docker compose build
-   sudo docker compose up -d
-   sudo docker compose logs -f
+   sudo docker-compose build
+   sudo docker-compose up -d
+   sudo docker-compose logs -f
    ```
 
 The first build takes a few minutes (numba/llvmlite + scikit-image are
@@ -67,22 +67,22 @@ Code changes to the package only — no `pyproject.toml` edits, no
 cd /volume1/docker/async-mongo
 sudo git pull
 cd docker
-sudo docker compose restart
+sudo docker-compose restart
 ```
 
 The bind mount makes the new source visible immediately; the restart
 is needed because the running server holds the old code in memory.
 
-### Changes to `docker/compose.yml`
+### Changes to `docker/compose.yaml`
 
 ```bash
 cd /volume1/docker/async-mongo
 sudo git pull
 cd docker
-sudo docker compose up -d
+sudo docker-compose up -d
 ```
 
-`up -d` re-reads `compose.yml` and recreates the container if any of
+`up -d` re-reads `compose.yaml` and recreates the container if any of
 its config changed. No image rebuild is needed.
 
 ### Changes to `docker/Dockerfile`
@@ -91,7 +91,7 @@ its config changed. No image rebuild is needed.
 cd /volume1/docker/async-mongo
 sudo git pull
 cd docker
-sudo docker compose up -d --build
+sudo docker-compose up -d --build
 ```
 
 The `--build` flag forces an image rebuild so Dockerfile changes take
@@ -107,8 +107,8 @@ have been updated in the same commit. On the NAS:
 cd /volume1/docker/async-mongo
 sudo git pull
 cd docker
-sudo docker compose build --no-cache
-sudo docker compose up -d --force-recreate
+sudo docker-compose build --no-cache
+sudo docker-compose up -d --force-recreate
 ```
 
 The `--no-cache` flag is essential: without it, the cached
@@ -119,14 +119,14 @@ silently never get installed.
 
 | Action                                  | Command                                                    |
 |-----------------------------------------|------------------------------------------------------------|
-| Start (detached)                        | `sudo docker compose up -d`                                |
-| Stop and remove the container           | `sudo docker compose down`                                 |
-| Restart the server (keep container)     | `sudo docker compose restart`                              |
-| Recreate the container (keep image)     | `sudo docker compose up -d --force-recreate`               |
-| View live logs                          | `sudo docker compose logs -f`                              |
-| Shell inside the container              | `sudo docker compose exec async-mongo-server bash`         |
-| Inspect installed package versions      | `sudo docker compose exec async-mongo-server pip list`     |
-| Force a clean image rebuild             | `sudo docker compose build --no-cache`                     |
+| Start (detached)                        | `sudo docker-compose up -d`                                |
+| Stop and remove the container           | `sudo docker-compose down`                                 |
+| Restart the server (keep container)     | `sudo docker-compose restart`                              |
+| Recreate the container (keep image)     | `sudo docker-compose up -d --force-recreate`               |
+| View live logs                          | `sudo docker-compose logs -f`                              |
+| Shell inside the container              | `sudo docker-compose exec async-mongo-server bash`         |
+| Inspect installed package versions      | `sudo docker-compose exec async-mongo-server pip list`     |
+| Force a clean image rebuild             | `sudo docker-compose build --no-cache`                     |
 
 ## Sanity checks
 
@@ -134,19 +134,23 @@ After bringing the stack up, verify Mongo connectivity from inside the
 container:
 
 ```bash
-sudo docker compose exec async-mongo-server \
+sudo docker-compose exec async-mongo-server \
     python -c "from pymongo import MongoClient; \
-               print(MongoClient('mongodb://10.0.0.10:27017/').server_info()['version'])"
+               print(MongoClient('mongodb://localhost:27017/').server_info()['version'])"
 ```
 
-Should print the MongoDB server version. If it hangs, check that the
-container is on host networking (`network_mode: host` in `compose.yml`)
-and that the Mongo containers are actually listening on 10.0.0.10/11.
+Should print the MongoDB server version. Use `localhost:27017` for the
+m1 mongo and `localhost:28017` for the cryo mongo (the NAS hosts both
+locally; the lab-network IPs `10.0.0.10` and `10.0.0.11` are two of
+the NAS's ethernet controllers and reach either port from off-NAS
+hosts). If it hangs, check that the container is on host networking
+(`network_mode: host` in `compose.yaml`) and that the corresponding
+Mongo container is actually listening on that port.
 
 To confirm the editable install registered correctly:
 
 ```bash
-sudo docker compose exec async-mongo-server pip show async_mongo
+sudo docker-compose exec async-mongo-server pip show async_mongo
 ```
 
 Should report `Location: /workspace/async-mongo` (i.e. the bind mount,
@@ -170,6 +174,6 @@ already be covered by the repo-wide `.gitignore`.
 
 ## Networking note
 
-`network_mode: host` means published ports in `compose.yml` are
+`network_mode: host` means published ports in `compose.yaml` are
 ignored — the server binds directly to the NAS's network namespace.
 If you ever switch to a bridge network, add a `ports:` block.
