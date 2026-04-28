@@ -5,7 +5,7 @@ where = ["."]
 async-mongo-serve = "async_mongo.remote.server:_cli"
 
 [build-system]
-requires = ["setuptools", "setuptools-scm"]
+requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
 [project]
