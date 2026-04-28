@@ -30,3 +30,4 @@
 
 # custom
 /docker/numba-cache/
+/docker/logs/

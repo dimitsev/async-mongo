@@ -163,11 +163,18 @@ Add the following at the repo root's `.gitignore`:
 ```
 # Docker runtime artifacts
 docker/numba-cache/
+docker/logs/
 ```
 
-The numba JIT cache lives there (mounted at
+The numba JIT cache lives at `docker/numba-cache/` (mounted at
 `/workspace/async-mongo/docker/numba-cache` inside the container) and
 persists across container restarts so JIT warmup happens once.
+
+Server logs live at `docker/logs/server.log` (with the previous run
+preserved as `docker/logs/server.log.previous`); `DEFAULT_LOG_PATH` in
+`async_mongo/remote/logging.py` resolves there relative to the repo
+root, so they land on the host bind mount instead of in the ephemeral
+container filesystem and survive `--force-recreate`.
 
 Standard Python noise (`__pycache__/`, `*.egg-info/`, `*.pyc`) should
 already be covered by the repo-wide `.gitignore`.

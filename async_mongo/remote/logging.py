@@ -4,7 +4,11 @@ import os
 from pathlib import Path
 
 
-DEFAULT_LOG_PATH = Path.home() / ".async-mongo" / "server.log"
+# resolves to `<repo>/docker/logs/server.log`. Inside the docker
+# container this lands on the host via the bind mount in `compose.yaml`,
+# so logs survive `docker-compose up -d --force-recreate`. The parent
+# directory is auto-created by `setup_logging`.
+DEFAULT_LOG_PATH = Path(__file__).resolve().parents[2] / "docker" / "logs" / "server.log"
 
 LOG_FORMAT = "%(asctime)s %(levelname)-8s [%(name)s] %(message)s"
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
