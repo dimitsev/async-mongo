@@ -27,3 +27,6 @@
 
 # Macintosh
 **.DS_Store
+
+# custom
+/docker/numba-cache/
