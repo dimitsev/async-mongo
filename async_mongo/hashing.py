@@ -10,9 +10,17 @@ def _canonicalize_for_hash(obj) -> bytes:
     r"""Serialize arbitrary kwargs into bytes that are identical for value-equal
     inputs. Numpy arrays are serialized as (shape, dtype, bytes) so that two
     arrays with the same shape, dtype and contents hash identically regardless
-    of memory layout."""
+    of memory layout.
+
+    Numeric scalars (Python `int`/`float`/`bool`, numpy integer/floating/bool)
+    are normalized to `float` so e.g. `200`, `200.0`, `np.int32(200)` and
+    `True`/`1`/`1.0` collapse to the same bytes. Numeric arrays (int, uint,
+    bool, float dtypes) are cast to `float64` for the same reason. Complex,
+    object, and string arrays are left as-is."""
 
     if isinstance(obj, np.ndarray):
+        if obj.dtype.kind in ("i", "u", "b", "f"):
+            obj = obj.astype(np.float64)
         return b"ndarray|" + repr(obj.shape).encode() + b"|" + obj.dtype.str.encode() + b"|" + obj.tobytes()
 
     if isinstance(obj, dict):
@@ -27,6 +35,9 @@ def _canonicalize_for_hash(obj) -> bytes:
     if isinstance(obj, (list, tuple)):
         head = b"list|" if isinstance(obj, list) else b"tuple|"
         return head + b",".join(_canonicalize_for_hash(x) for x in obj)
+
+    if isinstance(obj, (bool, int, float, np.integer, np.floating, np.bool_)):
+        return b"num|" + repr(float(obj)).encode()
 
     return repr(obj).encode()
 
