@@ -106,6 +106,7 @@ def get_process_fn(
             if matches:
                 pic_keys[k] = match_kwargs
 
+        pictures_id = doc.pop("pictures")
         had_writes = False
 
         for pic_key, match_kwargs in pic_keys.items():
@@ -113,7 +114,11 @@ def get_process_fn(
             extracted = extract_fn(doc[pic_key], pic_key, **match_kwargs)
             
             if opt.do_cache_writes:
-                cache_sink(doc.pop("pictures"), pic_key, extracted)
+                cache_sink(
+                    pictures_id = pictures_id,
+                    pic_key = pic_key,
+                    extracted = extracted,
+                )
                 had_writes = True
             
             doc |= extracted
