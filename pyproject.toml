@@ -13,16 +13,15 @@ name = "async_mongo"
 version = "0.1"
 description = "async_mongo"
 dependencies = [
-  "setuptools",
-  "pymongo",
-  "tqdm",
-  "psutil",
-  "numpy",
   "numba",
+  "numpy",
+  "psutil",
+  "pymongo",
   "scikit-image",
+  "setuptools",
+  "tqdm",
 ]
 
 [project.optional-dependencies]
 # sipyco github mirror (outdated): https://github.com/m-labs/sipyco.git
 remote = ["sipyco @ git+https://git.m-labs.hk/M-Labs/sipyco.git"]
-

@@ -17,13 +17,13 @@ RUN pip install --no-cache-dir --upgrade pip
 # dependency is added or changed there, mirror it here and rebuild the
 # image with `docker compose build --no-cache`.
 RUN pip install --no-cache-dir \
-        setuptools \
-        pymongo \
-        tqdm \
-        psutil \
-        numpy \
         "numba>=0.65" \
+        numpy \
+        psutil \
+        pymongo \
         scikit-image \
+        setuptools \
+        tqdm \
         "sipyco @ git+https://git.m-labs.hk/M-Labs/sipyco.git"
 
 # WORKDIR is /workspace/async-mongo, which is also where the bind mount
