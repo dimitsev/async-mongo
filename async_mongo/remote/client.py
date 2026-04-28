@@ -88,7 +88,7 @@ class MongoStreamerClient:
 
             async def poller():
 
-                def poll_and_update() -> dict:
+                async def poll_and_update() -> dict:
                     progress = await self.rpc_client.get_progress(run_id)
                     for worker_name, bar in bars.items():
                         bar.n = progress[worker_name]
@@ -101,7 +101,7 @@ class MongoStreamerClient:
                     return progress
                 
                 while not receiver_done.is_set():
-                    progress = poll_and_update()
+                    progress = await poll_and_update()
                     if progress["error"] is not None:
                         raise RemoteException(progress["error"])
                     try:
@@ -109,7 +109,7 @@ class MongoStreamerClient:
                     except asyncio.TimeoutError:
                         pass
                 
-                poll_and_update()
+                await poll_and_update()
 
             async def receiver():
                 try:

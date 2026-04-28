@@ -136,11 +136,14 @@ class ProcessingService:
 
 
     async def _aborter(self, run: Run):
-
         try:
             while (time_until_cancel := run.last_client_activity + CLIENT_INACTIVITY_TIMEOUT - time.monotonic()) > 0:
                 await asyncio.sleep(max(0.1, time_until_cancel))
-
+            
+            if run.task.done() and not run.stream_open:
+                log.info("aborter: exiting naturally, run_id=%s", run.run_id)
+                return
+            
             run.client_active = False
             log.warning("aborter: client inactive >%.1fs, cancelling run_id=%s", CLIENT_INACTIVITY_TIMEOUT, run.run_id)
 
@@ -149,8 +152,8 @@ class ProcessingService:
                 while not run.task.done():
                     try:
                         await asyncio.wait_for(run.stream_queue.get(), timeout=0.5)
-                        # consumer threads stuck on `run.stream_queue.put()`
-                        # block ThreadPoolExecutor's `shutdown(wait=True)`
+                        # any consumer thread stuck on `run.stream_queue.put()`
+                        # blocks ThreadPoolExecutor's `shutdown(wait=True)`
                     except asyncio.TimeoutError:
                         pass
 
