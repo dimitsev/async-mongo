@@ -64,11 +64,9 @@ class Run:
     transfer_buffer_size: int | None = None
 
     ### for cancellation via `_aborter` ###
-    stream_writer: asyncio.StreamWriter | None = None
     task: asyncio.Task | None = None
+    stream_task: asyncio.Task | None = None
     last_client_activity: float = field(default_factory=time.monotonic)
-    client_active: bool = True
-    stream_open: bool = False
 
 
 class ProcessingService:
@@ -109,54 +107,34 @@ class ProcessingService:
                 log.warning("stream: run_id=%s already has a client, dropping connection", run_id)
                 return
             run.stream_claimed = True
-            run.stream_open = True
-            run.stream_writer = writer
+            run.stream_task = asyncio.current_task()
             log.info("stream: client attached, run_id=%s", run_id)
 
-            batch_queue: asyncio.Queue = asyncio.Queue(maxsize=1)
+            batch_queue = asyncio.Queue(maxsize=1)
 
             async def filler():
                 batch = bytearray()
                 end_of_stream = False
-                while run.client_active and not end_of_stream:
-                    while (
-                        run.client_active
-                        and not end_of_stream
-                        and len(batch) < run.transfer_buffer_size
-                    ):
-                        try:
-                            idx, doc_pickled = await asyncio.wait_for(run.stream_queue.get(), timeout=0.5)
-                        except asyncio.TimeoutError:
-                            continue # re-check `client_active` so an idle queue can't hide an abort
+                while not end_of_stream:
+                    while not end_of_stream and len(batch) < run.transfer_buffer_size:
+                        idx, doc_pickled = await run.stream_queue.get()
                         if doc_pickled is None:
                             end_of_stream = True
                         else:
                             batch += FRAME_HEADER.pack(idx, len(doc_pickled))
                             batch += doc_pickled
-                    if batch and run.client_active:
-                        data = bytes(batch)
+                    if batch:
+                        await batch_queue.put(bytes(batch))
                         batch.clear()
-                        while run.client_active:
-                            try:
-                                await asyncio.wait_for(batch_queue.put(data), timeout=0.5)
-                                break
-                            except asyncio.TimeoutError:
-                                continue # re-check `client_active` so a stalled sender can't hide an abort
-                try:
-                    batch_queue.put_nowait(None)
-                except asyncio.QueueFull:
-                    pass # sender will exit on `client_active` going false
+                await batch_queue.put(None)
 
             async def sender():
-                while run.client_active:
-                    try:
-                        data = await asyncio.wait_for(batch_queue.get(), timeout=0.5)
-                    except asyncio.TimeoutError:
-                        continue
+                while True:
+                    data = await batch_queue.get()
                     if data is None:
                         break
                     writer.write(data)
-                    await writer.drain() # `transport.abort()` unblocks this
+                    await writer.drain()
 
             async with asyncio.TaskGroup() as tg:
                 tg.create_task(filler())
@@ -170,7 +148,6 @@ class ProcessingService:
             except Exception:
                 log.exception("stream: error while closing writer (run_id=%r)", run_id)
             if run is not None:
-                run.stream_open = False
                 log.info("stream: closed, run_id=%s", run_id)
 
 
@@ -184,13 +161,16 @@ class ProcessingService:
         try:
             while (time_until_cancel := run.last_client_activity + CLIENT_INACTIVITY_TIMEOUT - time.monotonic()) > 0:
                 await asyncio.sleep(max(0.1, time_until_cancel))
-            
-            if run.task.done() and not run.stream_open:
+
+            stream_done = run.stream_task is None or run.stream_task.done()
+            if run.task.done() and stream_done:
                 log.info("aborter: exited naturally, run_id=%s", run.run_id)
                 return
-            
-            run.client_active = False
+
             log.warning("aborter: client inactive >%.1fs, cancelling run_id=%s", CLIENT_INACTIVITY_TIMEOUT, run.run_id)
+
+            if run.stream_task is not None and not run.stream_task.done():
+                run.stream_task.cancel()
 
             if not run.task.done():
                 run.task.cancel()
@@ -202,10 +182,6 @@ class ProcessingService:
                         # `run.task` not-done and stall this aborter loop)
                     except asyncio.TimeoutError:
                         pass
-
-            if run.stream_open:
-                run.stream_writer.transport.abort()
-                # unblocks `await writer.[...]` in `_handle_stream`
         except Exception:
             log.exception("aborter crashed (run_id=%s)", run.run_id)
 
