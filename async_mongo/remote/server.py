@@ -31,9 +31,9 @@ FRAME_HEADER = struct.Struct(FRAME_HEADER_FORMAT)
 CLIENT_INACTIVITY_TIMEOUT = 5.0  # seconds; activity is measured by `get_progress`
 
 _SERVER_OWNED_KEYS = [
-    "n_semaphore_resolver",
+    "n_workers_resolver",
     "n_threads_consumer",
-    "n_semaphore_cache_writer",
+    "n_workers_cache_writer",
     "n_threads_client",
     "loading_queue_size",
     "processing_queue_size",
@@ -302,7 +302,7 @@ class ProcessingService:
                     await loading_queue.put((idx, doc))
                     run.progress["producer"] += 1
                     idx += 1
-                for _ in range(opt.n_semaphore_resolver):
+                for _ in range(opt.n_workers_resolver):
                     await loading_queue.put((-1, None))
 
         async def resolver():
@@ -318,7 +318,7 @@ class ProcessingService:
                         run.progress["resolver"] += 1
                 
                 async with asyncio.TaskGroup() as tg:
-                    for _ in range(opt.n_semaphore_resolver):
+                    for _ in range(opt.n_workers_resolver):
                         tg.create_task(worker())
 
                 for _ in range(opt.n_threads_consumer+1):
@@ -352,7 +352,7 @@ class ProcessingService:
                         tg.create_task(worker())
             
             if opt.do_cache_writes:
-                for _ in range(opt.n_semaphore_cache_writer):
+                for _ in range(opt.n_workers_cache_writer):
                     await cache_queue.put(None)
         
         if opt.do_cache_writes:
@@ -376,7 +376,7 @@ class ProcessingService:
                             run.progress["cache_writer"] += len(batch)
                         
                     async with asyncio.TaskGroup() as tg:
-                        for _ in range(opt.n_semaphore_cache_writer):
+                        for _ in range(opt.n_workers_cache_writer):
                             tg.create_task(worker())
         
         async with asyncio.TaskGroup() as tg:

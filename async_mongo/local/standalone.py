@@ -64,7 +64,7 @@ async def find_and_process(
                     await loading_queue.put((idx, doc))
                     bar.update(1)
                     idx += 1
-                for _ in range(opt.n_semaphore_resolver):
+                for _ in range(opt.n_workers_resolver):
                     await loading_queue.put((-1, None))
 
     async def resolver():
@@ -81,7 +81,7 @@ async def find_and_process(
                         bar.update(1)
                 
                 async with asyncio.TaskGroup() as tg:
-                    for _ in range(opt.n_semaphore_resolver):
+                    for _ in range(opt.n_workers_resolver):
                         tg.create_task(worker())
 
                 for _ in range(opt.n_threads_consumer+1):
@@ -115,7 +115,7 @@ async def find_and_process(
                     results.append(buffer.pop(i))
             
             if opt.do_cache_writes:
-                for _ in range(opt.n_semaphore_cache_writer):
+                for _ in range(opt.n_workers_cache_writer):
                     await cache_queue.put(None)
 
             return results
@@ -141,7 +141,7 @@ async def find_and_process(
                         bar.update(len(batch))
                     
                 async with asyncio.TaskGroup() as tg:
-                    for _ in range(opt.n_semaphore_cache_writer):
+                    for _ in range(opt.n_workers_cache_writer):
                         tg.create_task(worker())
     
     async with asyncio.TaskGroup() as tg:
