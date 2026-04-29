@@ -361,6 +361,7 @@ class ProcessingService:
                     
                     async def worker():
                         batch = []
+                        
                         while True:
                             docs = await cache_queue.get()
                             if docs is None:
@@ -369,11 +370,11 @@ class ProcessingService:
                                 batch += docs
                                 if len(batch) >= opt.cache_writer_batch_size:
                                     await cache_coll.insert_many(batch)
-                                    run.progress["cache_writer"] += len(batch)
                                     batch = []
+                            run.progress["cache_writer"] += 1
+                        
                         if batch:
                             await cache_coll.insert_many(batch)
-                            run.progress["cache_writer"] += len(batch)
                         
                     async with asyncio.TaskGroup() as tg:
                         for _ in range(opt.n_workers_cache_writer):

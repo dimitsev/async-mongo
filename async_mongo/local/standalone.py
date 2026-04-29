@@ -52,7 +52,7 @@ async def find_and_process(
         )
 
     loading_queue = asyncio.Queue(maxsize=opt.loading_queue_size)
-    processing_queue = queue.Queue(maxsize=opt.processing_queue_size)
+    processing_queue = asyncio.Queue(maxsize=opt.processing_queue_size)
     if opt.do_cache_writes:
         cache_queue = asyncio.Queue(maxsize=opt.cache_queue_size)
 
@@ -126,6 +126,7 @@ async def find_and_process(
         
                 async def worker():
                     batch = []
+                    
                     while True:
                         docs = await cache_queue.get()
                         if docs is None:
@@ -134,11 +135,11 @@ async def find_and_process(
                             batch += docs
                             if len(batch) >= opt.cache_writer_batch_size:
                                 await cache_coll.insert_many(batch)
-                                bar.update(len(batch))
                                 batch = []
+                        bar.update(1)
+                    
                     if batch:
                         await cache_coll.insert_many(batch)
-                        bar.update(len(batch))
                     
                 async with asyncio.TaskGroup() as tg:
                     for _ in range(opt.n_workers_cache_writer):
