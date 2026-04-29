@@ -72,7 +72,6 @@ class MongoStreamerClient:
             )
         
         run_id = run_config["run_id"]
-        bar_postfix_keys = run_config["bar_postfix_keys"]
         frame_header = struct.Struct(run_config["frame_header_format"])
         
         doc_queue = asyncio.Queue()
@@ -91,13 +90,7 @@ class MongoStreamerClient:
                 async def poll_and_update() -> dict:
                     progress = await self.rpc_client.get_progress(run_id)
                     for worker_name, bar in bars.items():
-                        bar.n = progress[worker_name]
-                        if worker_name in bar_postfix_keys:
-                            bar.set_postfix(
-                                **{k: progress[k] for k in bar_postfix_keys[worker_name]},
-                                refresh=False,
-                            )
-                        bar.refresh()
+                        bar.update(progress[worker_name] - bar.n)
                     return progress
                 
                 while not receiver_done.is_set():

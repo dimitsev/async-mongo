@@ -60,7 +60,7 @@ async def link_resolver_apply_cache(
 
         if len(cache_docs) > len(tweezer_pic_keys):
             raise CacheError(f"Too many cache docs: tweezer_pic_keys = {tweezer_pic_keys},\ncache_docs = {cache_docs}")
-            # this would mean multiple writes of the same cache doc, i.e. a code bug
+            # this would mean multiple writes of the same cache doc, i.e. a code bug or multiple machines loading and caching the same exp_num simultaneously
 
         cache_hits = []
         for c_doc in cache_docs:
@@ -84,10 +84,11 @@ def get_cache_sink(
     a per-shot-document completion marker onto the same queue."""
 
     async def cache_sink(
-        pictures_id: bson.objectid.ObjectId,
         extracted: dict,
     ):
+        pictures_id = extracted.pop("pictures_id")
         t = datetime.datetime.now(datetime.timezone.utc)
+        
         docs = []
         for pic_key, extr in extracted.items():
             docs.append({
@@ -97,6 +98,7 @@ def get_cache_sink(
                 "date": t,
                 "extracted": mongo_encode_sync(extr),
             })
+        
         await cache_queue.put(docs)
 
     return cache_sink

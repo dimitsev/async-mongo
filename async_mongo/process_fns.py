@@ -105,7 +105,8 @@ def get_process_fn(
             if matches:
                 pic_keys[k] = match_kwargs
         
-        extracted = {}
+        extracted = {"pictures_id": doc.pop("pictures")}
+        
         for pic_key, match_kwargs in pic_keys.items():
             
             if opt.do_cache_writes:

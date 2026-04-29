@@ -1,5 +1,4 @@
 import asyncio
-import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pymongo
@@ -105,7 +104,7 @@ async def find_and_process(
                         buffer[idx], extracted = await loop.run_in_executor(executor, process_fn, doc)
                         bar.update(1)
                         if opt.do_cache_writes:
-                            cache_sink(doc.pop("pictures"), extracted)
+                            await cache_sink(extracted)
                 
                 async with asyncio.TaskGroup() as tg:
                     for _ in range(opt.n_threads_consumer+1):
