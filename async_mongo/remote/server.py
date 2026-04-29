@@ -356,7 +356,6 @@ class ProcessingService:
         
         if opt.do_cache_writes:
             async def cache_writer():
-                with tqdm_bar("cache writing (network-limited)", 3, opt.show_cache_writer_progress) as bar:
                     
                     async def worker():
                         batch = []
