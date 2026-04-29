@@ -4,6 +4,7 @@ import atexit
 import logging
 import pickle
 import signal
+import socket
 import struct
 import time
 import traceback
@@ -100,6 +101,8 @@ class ProcessingService:
         run_id = None
         run = None
         try:
+            sock = writer.get_extra_info("socket")
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             run_id = (await reader.readexactly(self._n_bytes_run_id)).decode("ascii")
             run = self._runs.get(run_id)
             if run is None:
