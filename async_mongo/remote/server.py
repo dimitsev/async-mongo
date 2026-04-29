@@ -4,7 +4,6 @@ import atexit
 import logging
 import pickle
 import signal
-import socket
 import struct
 import time
 import traceback
@@ -101,8 +100,6 @@ class ProcessingService:
         run_id = None
         run = None
         try:
-            sock = writer.get_extra_info("socket")
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             run_id = (await reader.readexactly(self._n_bytes_run_id)).decode("ascii")
             run = self._runs.get(run_id)
             if run is None:
@@ -117,19 +114,16 @@ class ProcessingService:
             log.info("stream: client attached, run_id=%s", run_id)
 
             batch = bytearray()
-            threshold = run.transfer_buffer_size
             end_of_stream = False
 
             while run.client_active and not end_of_stream:
                 while (
                     run.client_active
                     and not end_of_stream
-                    and len(batch) < threshold
+                    and len(batch) < run.transfer_buffer_size
                 ):
                     try:
-                        idx, doc_pickled = await asyncio.wait_for(
-                            run.stream_queue.get(), timeout=0.5,
-                        )
+                        idx, doc_pickled = await asyncio.wait_for(run.stream_queue.get(), timeout=0.5)
                     except asyncio.TimeoutError:
                         continue # re-check `client_active` so an idle queue can't hide an abort
                     if doc_pickled is None:
