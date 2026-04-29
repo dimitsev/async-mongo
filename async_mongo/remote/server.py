@@ -278,7 +278,6 @@ class ProcessingService:
         process_fn = get_process_fn(
             extract_fn = extract_fn_factory(**extract_fn_kwargs),
             opt = opt,
-            cache_sink = cache_sink if opt.do_cache_writes else None,
         )
 
         doc_coll = mongo[opt.database][opt.doc_collection]
