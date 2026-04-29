@@ -78,9 +78,8 @@ class MongoStreamerClient:
         receiver_done = asyncio.Event()
 
         with contextlib.ExitStack() as stack:
-            server_prefix = f"[{opt.rpc_host}:{opt.rpc_port}] "
             server_bars = {
-                worker_name: stack.enter_context(tqdm_bar(f"{server_prefix}{desc}", i, enabled))
+                worker_name: stack.enter_context(tqdm_bar(f"[{opt.rpc_host}:{opt.rpc_port}] {desc}", i, enabled))
                 for i, (worker_name, (desc, enabled)) in enumerate(run_config["bar_descriptions"].items())
             }
 
