@@ -1,6 +1,6 @@
 import asyncio
 import threading
-from concurrent.futures import ThreadPoolExecutor, Future
+from concurrent.futures import ThreadPoolExecutor
 
 import pymongo
 from tqdm.auto import tqdm
@@ -27,12 +27,8 @@ async def find_and_process(
 
     if opt.do_cache_writes:
         cache_coll = mongo[opt.database][opt.cache_collection]
-        cache_queue = asyncio.Queue(maxsize=opt.cache_queue_size)
-        # set on consumer-task failure (incl. cancellation) so threads
-        # blocked on `cache_sink` can bail out before the consumer's
-        # `executor.shutdown(wait=True)` freezes the event loop
-        cancel_signal = Future()
-        cache_sink = get_cache_sink(loop=loop, cache_queue=cache_queue, opt=opt, cancel_signal=cancel_signal)
+        cache_queue = asyncio.Queue()
+        cache_sink = get_cache_sink(loop=loop, cache_queue=cache_queue, opt=opt)
 
     link_resolver = normalize_link_resolver(opt.link_resolver)
     if link_resolver is None:
@@ -104,26 +100,18 @@ async def find_and_process(
                 return doc_processed
 
             with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
-
+                
                 async def run_in_thread(doc: dict) -> dict:
                     return await loop.run_in_executor(executor, process_fn_tqdm, doc)
 
-                try:
-                    tasks = []
-                    async with asyncio.TaskGroup() as tg:
-                        while True:
-                            doc = await processing_queue.get()
-                            if doc is None:
-                                break
-                            tasks.append(tg.create_task(run_in_thread(doc)))
-                    results = [t.result() for t in tasks]
-                except BaseException:
-                    # consumer threads may be blocked on `cache_sink` puts;
-                    # signal them to bail before `executor.shutdown(wait=True)`
-                    # (in this `with` block's exit) deadlocks the loop
-                    if opt.do_cache_writes and not cancel_signal.done():
-                        cancel_signal.set_result(None)
-                    raise
+                tasks = []
+                async with asyncio.TaskGroup() as tg:
+                    while True:
+                        doc = await processing_queue.get()
+                        if doc is None:
+                            break
+                        tasks.append(tg.create_task(run_in_thread(doc)))
+                results = [t.result() for t in tasks]
         
             if opt.do_cache_writes:
                 await cache_queue.put(None)
