@@ -72,7 +72,6 @@ def unpickle(doc: dict) -> dict:
 def get_process_fn(
     extract_fn: typing.Callable, # closure `(doc, pic_key) -> (doc, extracted)` with a `.matches(key)` attribute
     opt, # reads `toss_keys`, `keep_keys`, `keep_pictures` and `record_processing_time` off `opt`
-    cache_sink: typing.Callable = None,
 ) -> typing.Callable:
 
     toss_pattern = re.compile("|".join(f"(?:{r})" for r in opt.toss_keys))
@@ -92,7 +91,7 @@ def get_process_fn(
 
     do_filtering = callable(keep)
 
-    def process_fn(doc: dict) -> dict:
+    def process_fn(doc: dict) -> tuple[dict, dict]:
 
         if opt.record_processing_time:
             t0 = time.time()
@@ -105,29 +104,19 @@ def get_process_fn(
             matches, match_kwargs = extract_fn.matches(k)
             if matches:
                 pic_keys[k] = match_kwargs
-
-        pictures_id = doc.pop("pictures")
-        had_writes = False
-
+        
+        extracted = {}
         for pic_key, match_kwargs in pic_keys.items():
             
-            extracted = extract_fn(doc[pic_key], pic_key, **match_kwargs)
-            
             if opt.do_cache_writes:
-                cache_sink(
-                    pictures_id = pictures_id,
-                    pic_key = pic_key,
-                    extracted = extracted,
-                )
-                had_writes = True
-            
-            doc |= extracted
+                ex = extract_fn(doc[pic_key], pic_key, **match_kwargs)
+                extracted[pic_key] = ex
+                doc |= ex
+            else:
+                doc |= extract_fn(doc[pic_key], pic_key, **match_kwargs)
             
             if not opt.keep_pictures:
                 del doc[pic_key]
-        
-        if opt.do_cache_writes:
-            cache_sink.shot_done(had_writes)
         
         if do_filtering:
             doc = {k: v for k, v in doc.items() if keep(k)}
@@ -135,6 +124,6 @@ def get_process_fn(
         if opt.record_processing_time:
             doc["processing_time"] = time.time() - t0
 
-        return doc
+        return doc, extracted
 
     return process_fn

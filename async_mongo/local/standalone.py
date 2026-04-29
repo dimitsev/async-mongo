@@ -8,7 +8,7 @@ from tqdm.auto import tqdm
 from ..options import Options
 from ..link_resolvers import get_link_resolver, normalize_link_resolver
 from ..process_fns import get_process_fn
-from ..cache import get_cache_sink, get_cache_writer
+from ..cache import get_cache_sink
 
 
 async def find_and_process(
@@ -22,27 +22,23 @@ async def find_and_process(
     Use `load_local` if you want the mongo client to be opened for you."""
 
     extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
-
-    loop = asyncio.get_running_loop()
-
-    if opt.do_cache_writes:
-        cache_coll = mongo[opt.database][opt.cache_collection]
-        cache_queue = asyncio.Queue()
-        cache_sink = get_cache_sink(loop=loop, cache_queue=cache_queue, opt=opt)
-
-    link_resolver = normalize_link_resolver(opt.link_resolver)
-    if link_resolver is None:
-        link_resolver = get_link_resolver(opt)
-
-    process_fn = opt.process_fn
-    if process_fn is None:
+    
+    if opt.link_resolver is None:
+        link_resolver = get_link_resolver(opt=opt)
+    else:
+        link_resolver = normalize_link_resolver(opt.link_resolver)
+    
+    if opt.process_fn is None:
         process_fn = get_process_fn(
             extract_fn = extract_fn_factory(**extract_fn_kwargs),
             opt = opt,
-            cache_sink = cache_sink if opt.do_cache_writes else None,
         )
+    else:
+        process_fn = opt.process_fn
 
     doc_coll = mongo[opt.database][opt.doc_collection]
+    if opt.do_cache_writes:
+        cache_coll = mongo[opt.database][opt.cache_collection]
 
     count_kwargs = {k: v for k, v in find_kwargs.items() if k in ["skip", "limit", "collation", "hint"]}
     n_docs = await doc_coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
@@ -58,6 +54,8 @@ async def find_and_process(
 
     loading_queue = asyncio.Queue(maxsize=opt.loading_queue_size)
     processing_queue = queue.Queue(maxsize=opt.processing_queue_size)
+    if opt.do_cache_writes:
+        cache_queue = asyncio.Queue(maxsize=opt.cache_queue_size)
 
     async def producer():
         with tqdm_bar("exp. shots (network-limited)", 0, opt.show_producer_progress) as bar:
@@ -90,6 +88,10 @@ async def find_and_process(
                 for _ in range(opt.n_threads_consumer+1):
                     await processing_queue.put((-1, None))
 
+    loop = asyncio.get_running_loop()
+    if opt.do_cache_writes:
+        cache_sink = get_cache_sink(cache_queue=cache_queue, opt=opt)
+    
     async def consumer() -> list[dict]:
         with tqdm_bar("processing (CPU-limited)", 2, opt.show_consumer_progress) as bar:
             with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
@@ -100,8 +102,10 @@ async def find_and_process(
                         idx, doc = await processing_queue.get()
                         if doc is None:
                             break
-                        buffer[idx] = await loop.run_in_executor(executor, process_fn, doc)
+                        buffer[idx], extracted = await loop.run_in_executor(executor, process_fn, doc)
                         bar.update(1)
+                        if opt.do_cache_writes:
+                            cache_sink(doc.pop("pictures"), extracted)
                 
                 async with asyncio.TaskGroup() as tg:
                     for _ in range(opt.n_threads_consumer+1):
@@ -118,31 +122,35 @@ async def find_and_process(
             return results
     
     if opt.do_cache_writes:
-        async def cacher():
+        async def cache_writer():
             with tqdm_bar("cache writing (network-limited)", 3, opt.show_cache_writer_progress) as bar:
-                counts = {"newly_written": 0, "already_present": 0}
-                def on_batch_done(had_writes: list[bool]):
-                    n_total = len(had_writes)
-                    n_new = sum(had_writes)
-                    counts["newly_written"] += n_new
-                    counts["already_present"] += n_total-n_new
-                    bar.set_postfix(**counts, refresh=False)
-                    bar.update(n_total)
-                cache_writer = get_cache_writer(
-                    loop = loop,
-                    cache_queue = cache_queue,
-                    cache_coll = cache_coll,
-                    opt = opt,
-                    on_batch_done = on_batch_done,
-                )
-                await cache_writer()
+        
+                async def worker():
+                    batch = []
+                    while True:
+                        docs = await cache_queue.get()
+                        if docs is None:
+                            break
+                        if docs:
+                            batch += docs
+                            if len(batch) >= opt.cache_writer_batch_size:
+                                await cache_coll.insert_many(batch)
+                                bar.update(len(batch))
+                                batch = []
+                    if batch:
+                        await cache_coll.insert_many(batch)
+                        bar.update(len(batch))
+                    
+                async with asyncio.TaskGroup() as tg:
+                    for _ in range(opt.n_semaphore_cache_writer):
+                        tg.create_task(worker())
     
     async with asyncio.TaskGroup() as tg:
         tg.create_task(producer())
         tg.create_task(resolver())
         consumer_task = tg.create_task(consumer())
         if opt.do_cache_writes:
-            tg.create_task(cacher())
+            tg.create_task(cache_writer())
 
     return consumer_task.result()
 
