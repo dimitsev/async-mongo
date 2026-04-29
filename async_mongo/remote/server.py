@@ -113,29 +113,54 @@ class ProcessingService:
             run.stream_writer = writer
             log.info("stream: client attached, run_id=%s", run_id)
 
-            batch = bytearray()
-            end_of_stream = False
+            batch_queue: asyncio.Queue = asyncio.Queue(maxsize=1)
 
-            while run.client_active and not end_of_stream:
-                while (
-                    run.client_active
-                    and not end_of_stream
-                    and len(batch) < run.transfer_buffer_size
-                ):
+            async def filler():
+                batch = bytearray()
+                end_of_stream = False
+                while run.client_active and not end_of_stream:
+                    while (
+                        run.client_active
+                        and not end_of_stream
+                        and len(batch) < run.transfer_buffer_size
+                    ):
+                        try:
+                            idx, doc_pickled = await asyncio.wait_for(run.stream_queue.get(), timeout=0.5)
+                        except asyncio.TimeoutError:
+                            continue # re-check `client_active` so an idle queue can't hide an abort
+                        if doc_pickled is None:
+                            end_of_stream = True
+                        else:
+                            batch += FRAME_HEADER.pack(idx, len(doc_pickled))
+                            batch += doc_pickled
+                    if batch and run.client_active:
+                        data = bytes(batch)
+                        batch.clear()
+                        while run.client_active:
+                            try:
+                                await asyncio.wait_for(batch_queue.put(data), timeout=0.5)
+                                break
+                            except asyncio.TimeoutError:
+                                continue # re-check `client_active` so a stalled sender can't hide an abort
+                try:
+                    batch_queue.put_nowait(None)
+                except asyncio.QueueFull:
+                    pass # sender will exit on `client_active` going false
+
+            async def sender():
+                while run.client_active:
                     try:
-                        idx, doc_pickled = await asyncio.wait_for(run.stream_queue.get(), timeout=0.5)
+                        data = await asyncio.wait_for(batch_queue.get(), timeout=0.5)
                     except asyncio.TimeoutError:
-                        continue # re-check `client_active` so an idle queue can't hide an abort
-                    if doc_pickled is None:
-                        end_of_stream = True
-                    else:
-                        batch += FRAME_HEADER.pack(idx, len(doc_pickled))
-                        batch += doc_pickled
-
-                if batch and run.client_active:
-                    writer.write(bytes(batch))
-                    batch.clear()
+                        continue
+                    if data is None:
+                        break
+                    writer.write(data)
                     await writer.drain() # `transport.abort()` unblocks this
+
+            async with asyncio.TaskGroup() as tg:
+                tg.create_task(filler())
+                tg.create_task(sender())
         except Exception:
             log.exception("stream handler crashed (run_id=%r)", run_id)
         finally:
