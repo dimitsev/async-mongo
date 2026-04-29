@@ -112,7 +112,7 @@ class Options:
     processing_queue_size: int = 100 # in documents, from pic_collection or cache_collection (1 doc. per exp. shot)
     cache_queue_size: int = 100 # in documents, to cache_collection (1 doc. per exp. shot)
     stream_queue_size: int = 100 # [ONLY REMOTE] in documents, final results (1 doc. per exp. shot)
-    transfer_buffer_size: int = 10 * 1024**2 # [ONLY REMOTE] in Bytes, streamed to client via TCP connection
+    transfer_buffer_size: int = 1 * 1024**2 # [ONLY REMOTE] in Bytes, streamed to client via TCP connection
 
     ### cache writer batching ###
     cache_writer_batch_size: int = 100 # in pictures, triggers a mongo `insert_many` when reached
