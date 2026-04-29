@@ -103,9 +103,9 @@ class Options:
     ### maximum numbers of concurrent calls ###
     # default values were tested to be best on 6 CPU cores and 10 Gbit/s link to NAS
     n_workers_resolver: int = 4 # fetches from pic_collection and cache_collection
-    n_threads_consumer: int = 2 # threads execute process_fn
+    n_threads_consumer: int = 1 # threads execute process_fn
     n_workers_cache_writer: int = 4 # batch-writes to cache_collection
-    n_threads_client: int = 2 # [ONLY REMOTE] threads read out TCP connection
+    n_threads_client: int = 1 # [ONLY REMOTE] threads read out TCP connection
 
     ### limits on memory usage (0 means unlimited) ###
     loading_queue_size: int = 1000 # in documents, from doc_collection (1 doc. per exp. shot)
@@ -123,7 +123,8 @@ class Options:
     show_resolver_progress: bool = True
     show_consumer_progress: bool = True
     show_cache_writer_progress: bool = True
-    show_transfer_progress: bool = True # [ONLY REMOTE]
+    show_receiver_progress: bool = True # [ONLY REMOTE]
+    show_parser_progress: bool = True # [ONLY REMOTE]
     progress_interval: float = 0.5 # [ONLY REMOTE] in seconds, how often client queries server for progress
 
 

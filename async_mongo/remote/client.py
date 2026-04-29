@@ -66,7 +66,7 @@ class MongoStreamerClient:
                 total = progress["n_docs"],
                 desc = desc,
                 position = pos,
-                leave = True,
+                leave = opt.leave_bars,
                 disable = not enable,
                 # unit = " experimental shots",
             )
@@ -83,7 +83,6 @@ class MongoStreamerClient:
                 worker_name: stack.enter_context(tqdm_bar(f"{server_prefix}{desc}", i, enabled))
                 for i, (worker_name, (desc, enabled)) in enumerate(run_config["bar_descriptions"].items())
             }
-            transfer_bar = stack.enter_context(tqdm_bar("[localhost] transfer (docs)", len(bars), opt.show_transfer_progress))
 
             async def poller():
 
@@ -106,11 +105,13 @@ class MongoStreamerClient:
 
             async def receiver():
                 try:
-                    while True:
-                        header = await stream_reader.readexactly(frame_header.size)
-                        idx, doc_length = frame_header.unpack(header)
-                        doc_pickled = await stream_reader.readexactly(doc_length)
-                        await doc_queue.put((idx, doc_pickled))
+                    with tqdm_bar("[localhost] receiver (docs)", len(bars), opt.show_receiver_progress) as bar:
+                        while True:
+                            header = await stream_reader.readexactly(frame_header.size)
+                            idx, doc_length = frame_header.unpack(header)
+                            doc_pickled = await stream_reader.readexactly(doc_length)
+                            bar.update(1)
+                            await doc_queue.put((idx, doc_pickled))
                 except asyncio.IncompleteReadError as e:
                     if e.partial:
                         raise ConnectionError(f"server connection lost mid-frame ({len(e.partial)} trailing bytes)")
@@ -124,26 +125,27 @@ class MongoStreamerClient:
             loop = asyncio.get_running_loop()
 
             async def parser():
-                with ThreadPoolExecutor(max_workers=opt.n_threads_client) as executor:
-                    buffer = {}
-                    
-                    async def worker():
-                        while True:
-                            idx, doc_pickled = await doc_queue.get()
-                            if doc_pickled is None:
-                                break
-                            buffer[idx] = await loop.run_in_executor(executor, pickle.loads, doc_pickled)
-                            transfer_bar.update(1)
-                    
-                    async with asyncio.TaskGroup() as tg:
-                        for _ in range(opt.n_threads_client+1):
-                            tg.create_task(worker())
-                    
-                    results = []
-                    for i in range(len(buffer)):
-                        results.append(buffer.pop(i))
-                    
-                    return results
+                with tqdm_bar("[localhost] parser (docs)", len(bars), opt.show_parser_progress) as bar:
+                    with ThreadPoolExecutor(max_workers=opt.n_threads_client) as executor:
+                        buffer = {}
+                        
+                        async def worker():
+                            while True:
+                                idx, doc_pickled = await doc_queue.get()
+                                if doc_pickled is None:
+                                    break
+                                buffer[idx] = await loop.run_in_executor(executor, pickle.loads, doc_pickled)
+                                bar.update(1)
+                        
+                        async with asyncio.TaskGroup() as tg:
+                            for _ in range(opt.n_threads_client+1):
+                                tg.create_task(worker())
+                        
+                        results = []
+                        for i in range(len(buffer)):
+                            results.append(buffer.pop(i))
+                        
+                        return results
             
             async with asyncio.TaskGroup() as tg:
                 tg.create_task(poller())
