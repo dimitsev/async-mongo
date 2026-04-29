@@ -79,7 +79,7 @@ class MongoStreamerClient:
 
         with contextlib.ExitStack() as stack:
             server_prefix = f"[{opt.rpc_host}:{opt.rpc_port}] "
-            bars = {
+            server_bars = {
                 worker_name: stack.enter_context(tqdm_bar(f"{server_prefix}{desc}", i, enabled))
                 for i, (worker_name, (desc, enabled)) in enumerate(run_config["bar_descriptions"].items())
             }
@@ -88,7 +88,7 @@ class MongoStreamerClient:
 
                 async def poll_and_update() -> dict:
                     progress = await self.rpc_client.get_progress(run_id)
-                    for worker_name, bar in bars.items():
+                    for worker_name, bar in server_bars.items():
                         bar.update(progress[worker_name] - bar.n)
                     return progress
                 
@@ -105,7 +105,7 @@ class MongoStreamerClient:
 
             async def receiver():
                 try:
-                    with tqdm_bar("[localhost] receiver (docs)", len(bars), opt.show_receiver_progress) as bar:
+                    with tqdm_bar("[localhost] receiver (docs)", len(server_bars), opt.show_receiver_progress) as bar:
                         while True:
                             header = await stream_reader.readexactly(frame_header.size)
                             idx, doc_length = frame_header.unpack(header)
@@ -125,7 +125,7 @@ class MongoStreamerClient:
             loop = asyncio.get_running_loop()
 
             async def parser():
-                with tqdm_bar("[localhost] parser (docs)", len(bars), opt.show_parser_progress) as bar:
+                with tqdm_bar("[localhost] parser (docs)", len(server_bars)+1, opt.show_parser_progress) as bar:
                     with ThreadPoolExecutor(max_workers=opt.n_threads_client) as executor:
                         buffer = {}
                         
