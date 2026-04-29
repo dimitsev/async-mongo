@@ -5,7 +5,6 @@ import logging
 import pickle
 import signal
 import struct
-import threading
 import time
 import traceback
 import typing
@@ -59,7 +58,6 @@ def _new_progress() -> dict:
 class Run:
     
     run_id: str
-    lock: threading.Lock
     progress: dict
     stream_queue: asyncio.Queue
     stream_claimed: bool = False
@@ -142,8 +140,7 @@ class ProcessingService:
     def get_progress(self, run_id: str) -> dict:
         run = self._runs[run_id]
         run.last_client_activity = time.monotonic()
-        with run.lock:
-            return dict(run.progress)
+        return dict(run.progress)
 
 
     async def _aborter(self, run: Run):
@@ -213,7 +210,6 @@ class ProcessingService:
 
         run = Run(
             run_id = self._new_run_id(),
-            lock = threading.Lock(),
             progress = _new_progress(),
             stream_queue = asyncio.Queue(maxsize=opt.stream_queue_size),
             transfer_buffer_size = opt.transfer_buffer_size,
@@ -237,14 +233,13 @@ class ProcessingService:
                 raise
             except Exception as e:
                 log.exception("run failed: run_id=%s", run.run_id)
-                with run.lock:
-                    run.progress["error"] = {
-                        "type": type(e).__name__,
-                        "module": type(e).__module__,
-                        "args": [repr(a) for a in e.args],
-                        "attrs": {k: repr(v) for k, v in vars(e).items()},
-                        "traceback": "".join(traceback.format_exception(e)),
-                    }
+                run.progress["error"] = {
+                    "type": type(e).__name__,
+                    "module": type(e).__module__,
+                    "args": [repr(a) for a in e.args],
+                    "attrs": {k: repr(v) for k, v in vars(e).items()},
+                    "traceback": "".join(traceback.format_exception(e)),
+                }
             else:
                 log.info("run finished: run_id=%s", run.run_id)
             finally:
@@ -293,8 +288,7 @@ class ProcessingService:
         count_kwargs = {k: v for k, v in find_kwargs.items() if k in ["skip", "limit", "collation", "hint"]}
         n_docs = await doc_coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
 
-        with run.lock:
-            run.progress["n_docs"] = n_docs
+        run.progress["n_docs"] = n_docs
         
         loading_queue = asyncio.Queue(maxsize=opt.loading_queue_size)
         processing_queue = asyncio.Queue(maxsize=opt.processing_queue_size)
@@ -306,8 +300,7 @@ class ProcessingService:
                 idx = 0
                 async for doc in cursor:
                     await loading_queue.put((idx, doc))
-                    with run.lock:
-                        run.progress["producer"] += 1
+                    run.progress["producer"] += 1
                     idx += 1
                 for _ in range(opt.n_semaphore_resolver):
                     await loading_queue.put((-1, None))
@@ -322,8 +315,7 @@ class ProcessingService:
                             break
                         doc_resolved = await resolve(doc)
                         await processing_queue.put((idx, doc_resolved))
-                        with run.lock:
-                            run.progress["resolver"] += 1
+                        run.progress["resolver"] += 1
                 
                 async with asyncio.TaskGroup() as tg:
                     for _ in range(opt.n_semaphore_resolver):
@@ -351,8 +343,7 @@ class ProcessingService:
                             break
                         doc_pickled, extracted = await loop.run_in_executor(executor, process_and_pickle, doc)
                         await run.stream_queue.put((idx, doc_pickled))
-                        with run.lock:
-                            run.progress["consumer"] += 1
+                        run.progress["consumer"] += 1
                         if opt.do_cache_writes:
                             await cache_sink(extracted)
                 
@@ -378,13 +369,11 @@ class ProcessingService:
                                 batch += docs
                                 if len(batch) >= opt.cache_writer_batch_size:
                                     await cache_coll.insert_many(batch)
-                                    with run.lock:
-                                        run.progress["cache_writer"] += len(batch)
+                                    run.progress["cache_writer"] += len(batch)
                                     batch = []
                         if batch:
                             await cache_coll.insert_many(batch)
-                            with run.lock:
-                                run.progress["cache_writer"] += len(batch)
+                            run.progress["cache_writer"] += len(batch)
                         
                     async with asyncio.TaskGroup() as tg:
                         for _ in range(opt.n_semaphore_cache_writer):
