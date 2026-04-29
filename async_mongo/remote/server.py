@@ -179,11 +179,14 @@ class ProcessingService:
                 while not run.task.done():
                     try:
                         await asyncio.wait_for(run.stream_queue.get(), timeout=0.5)
-                        # drain so `_run`'s `finally: stream_queue.put(None)`
-                        # doesn't block on a full queue (which would leave
-                        # `run.task` not-done and stall this aborter loop)
+                        # drain so `_run`'s `finally: stream_queue.put((-1, None))`
+                        # doesn't block on a full queue: cancel only raises
+                        # CancelledError once, so the fresh await in `_run`'s
+                        # finally is not interrupted by it
                     except asyncio.TimeoutError:
                         pass
+
+            self._runs.pop(run.run_id, None) # `_run`'s deferred pop will no-op
         except Exception:
             log.exception("aborter crashed (run_id=%s)", run.run_id)
 
