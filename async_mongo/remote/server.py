@@ -139,6 +139,7 @@ class ProcessingService:
             async with asyncio.TaskGroup() as tg:
                 tg.create_task(filler())
                 tg.create_task(sender())
+            
         except Exception:
             log.exception("stream handler crashed (run_id=%r)", run_id)
         finally:
@@ -163,6 +164,7 @@ class ProcessingService:
                 await asyncio.sleep(max(0.1, time_until_cancel))
 
             stream_done = run.stream_task is None or run.stream_task.done()
+            
             if run.task.done() and stream_done:
                 log.info("aborter: exited naturally, run_id=%s", run.run_id)
                 return
