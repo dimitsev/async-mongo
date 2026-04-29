@@ -52,12 +52,12 @@ async def find_and_process(
             total = n_docs,
             desc = desc,
             position = pos,
-            leave = False,
+            leave = opt.leave_bars,
             disable = not enable,
         )
 
     loading_queue = asyncio.Queue(maxsize=opt.loading_queue_size)
-    processing_queue = asyncio.Queue(maxsize=opt.processing_queue_size)
+    processing_queue = queue.Queue(maxsize=opt.processing_queue_size)
 
     async def producer():
         with tqdm_bar("exp. shots (network-limited)", 0, opt.show_producer_progress) as bar:
