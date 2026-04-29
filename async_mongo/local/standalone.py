@@ -87,31 +87,24 @@ async def find_and_process(
                     for _ in range(opt.n_semaphore_resolver):
                         tg.create_task(worker())
 
-                for _ in range(2*opt.n_threads_consumer):
+                for _ in range(opt.n_threads_consumer+1):
                     await processing_queue.put((-1, None))
 
     async def consumer() -> list[dict]:
-        lock = threading.Lock()
         with tqdm_bar("processing (CPU-limited)", 2, opt.show_consumer_progress) as bar:
             with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
                 buffer = {}
                 
                 async def worker():
-                    n_batch = 10
-                    i = 0
                     while True:
                         idx, doc = await processing_queue.get()
                         if doc is None:
                             break
                         buffer[idx] = await loop.run_in_executor(executor, process_fn, doc)
-                        i += 1
-                        if i%n_batch == 0:
-                            with lock:
-                                bar.update(n_batch)
-                    bar.update(i%n_batch)
+                        bar.update(1)
                 
                 async with asyncio.TaskGroup() as tg:
-                    for _ in range(2*opt.n_threads_consumer):
+                    for _ in range(opt.n_threads_consumer+1):
                         tg.create_task(worker())
                 
                 results = []

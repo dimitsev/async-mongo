@@ -117,7 +117,7 @@ class Options:
     cache_writer_batch_size: int = 100 # in pictures, triggers a mongo `insert_many` when reached
     
     ### tqdm progress bars ###
-    leave_bars: bool = True
+    leave_bars: bool = True # keep bars around after loading completes
     show_producer_progress: bool = True
     show_resolver_progress: bool = True
     show_consumer_progress: bool = True
