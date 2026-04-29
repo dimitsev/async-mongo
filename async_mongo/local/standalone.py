@@ -52,9 +52,8 @@ async def find_and_process(
             total = n_docs,
             desc = desc,
             position = pos,
-            leave = True,
+            leave = False,
             disable = not enable,
-            # unit = " experimental shots",
         )
 
     loading_queue = asyncio.Queue(maxsize=opt.loading_queue_size)
@@ -63,58 +62,65 @@ async def find_and_process(
     async def producer():
         with tqdm_bar("exp. shots (network-limited)", 0, opt.show_producer_progress) as bar:
             async with doc_coll.find(**find_kwargs) as cursor:
+                idx = 0
                 async for doc in cursor:
-                    await loading_queue.put(doc)
+                    await loading_queue.put((idx, doc))
                     bar.update(1)
-                await loading_queue.put(None)
+                    idx += 1
+                for _ in range(opt.n_semaphore_resolver):
+                    await loading_queue.put((-1, None))
 
     async def resolver():
-        sem = asyncio.Semaphore(opt.n_semaphore_resolver)
-
         with tqdm_bar("pictures (network-limited)", 1, opt.show_resolver_progress) as bar:
             async with link_resolver(mongo=mongo, opt=opt) as resolve:
-
-                async def resolve_and_enqueue(doc: dict):
-                    async with sem:
-                        doc_resolved = await resolve(doc)
-                    await processing_queue.put(doc_resolved)
-                    bar.update(1)
                 
-                async with asyncio.TaskGroup() as tg:
+                async def worker():
                     while True:
-                        doc = await loading_queue.get()
+                        idx, doc = await loading_queue.get()
                         if doc is None:
                             break
-                        tg.create_task(resolve_and_enqueue(doc))
+                        doc_resolved = await resolve(doc)
+                        await processing_queue.put((idx, doc_resolved))
+                        bar.update(1)
                 
-                await processing_queue.put(None)
+                async with asyncio.TaskGroup() as tg:
+                    for _ in range(opt.n_semaphore_resolver):
+                        tg.create_task(worker())
+
+                for _ in range(2*opt.n_threads_consumer):
+                    await processing_queue.put((-1, None))
 
     async def consumer() -> list[dict]:
-        tqdm_lock = threading.Lock()
+        lock = threading.Lock()
         with tqdm_bar("processing (CPU-limited)", 2, opt.show_consumer_progress) as bar:
-
-            def process_fn_tqdm(doc: dict) -> dict:
-                doc_processed = process_fn(doc)
-                with tqdm_lock:
-                    bar.update(1)
-                return doc_processed
-
             with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
+                buffer = {}
                 
-                async def run_in_thread(doc: dict) -> dict:
-                    return await loop.run_in_executor(executor, process_fn_tqdm, doc)
-
-                tasks = []
-                async with asyncio.TaskGroup() as tg:
+                async def worker():
+                    n_batch = 10
+                    i = 0
                     while True:
-                        doc = await processing_queue.get()
+                        idx, doc = await processing_queue.get()
                         if doc is None:
                             break
-                        tasks.append(tg.create_task(run_in_thread(doc)))
-                results = [t.result() for t in tasks]
-        
+                        buffer[idx] = await loop.run_in_executor(executor, process_fn, doc)
+                        i += 1
+                        if i%n_batch == 0:
+                            with lock:
+                                bar.update(n_batch)
+                    bar.update(i%n_batch)
+                
+                async with asyncio.TaskGroup() as tg:
+                    for _ in range(2*opt.n_threads_consumer):
+                        tg.create_task(worker())
+                
+                results = []
+                for i in range(len(buffer)):
+                    results.append(buffer.pop(i))
+            
             if opt.do_cache_writes:
-                await cache_queue.put(None)
+                for _ in range(opt.n_semaphore_cache_writer):
+                    await cache_queue.put(None)
 
             return results
     

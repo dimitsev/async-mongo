@@ -126,7 +126,7 @@ def get_cache_writer(
     opt: Options,
     on_batch_done: typing.Callable[[list[bool]], None],
 ) -> typing.Callable:
-
+    
     r"""Drains `cache_queue` and writes batches to `cache_coll` via
     `insert_many`. Flushes when `batch_size` docs have accumulated or
     `batch_timeout` seconds have elapsed since the first doc in the
@@ -147,40 +147,33 @@ def get_cache_writer(
     across batch boundaries. For these shots, `on_batch_done` may be
     called too early or too late. If an Exception occurs, the final count
     of the cache writer's tqdm progress bar will likely be inaccurate."""
-
-    sem = asyncio.Semaphore(opt.n_semaphore_cache_writer)
-
-    async def _mongo_flush_and_tqdm_update(batch: list[dict], shot_writes: list[bool]):
-        async with sem:
-            await cache_coll.insert_many(batch)
-        if shot_writes:
-            on_batch_done(shot_writes)
-
+    
     async def cache_writer():
-
-        batch = [] # each entry is the cache doc of a single image
-        shot_writes = [] # each entry is `had_writes` of a single exp. shot
-
-        async with asyncio.TaskGroup() as tg:
-
-            def flush_update_reset(batch: list[dict], shot_writes: list[bool]):
-                tg.create_task(_mongo_flush_and_tqdm_update(batch, shot_writes))
-                return [], []
-
+        
+        async def worker():
+            batch = [] # each entry is the cache doc of a single image
+            shot_writes = [] # each entry is `had_writes` of a single exp. shot
             while True:
                 doc = await cache_queue.get()
                 if isinstance(doc, dict):
                     batch.append(doc)
                     if len(batch) >= opt.cache_writer_batch_size:
-                        batch, shot_writes = flush_update_reset(batch, shot_writes)
+                        await cache_coll.insert_many(batch)
+                        batch = []
+                        if shot_writes:
+                            on_batch_done(shot_writes)
+                            shot_writes = []
                 elif isinstance(doc, _ShotCompleted):
                     shot_writes.append(doc.had_writes)
                 else: # doc is None
                     break
-            
             if batch:
-                flush_update_reset(batch, shot_writes)
-            elif shot_writes:
+                await cache_coll.insert_many(batch)
+            if shot_writes:
                 on_batch_done(shot_writes)
-
+        
+        async with asyncio.TaskGroup() as tg:
+            for _ in range(opt.n_semaphore_cache_writer):
+                tg.create_task(worker())
+    
     return cache_writer
