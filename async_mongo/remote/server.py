@@ -114,19 +114,34 @@ class ProcessingService:
             run.stream_claimed = True
             run.stream_open = True
             run.stream_writer = writer
-
-            writer.transport.set_write_buffer_limits(
-                high = run.transfer_buffer_size,
-                low = run.transfer_buffer_size,
-            )
             log.info("stream: client attached, run_id=%s", run_id)
 
-            while run.client_active:
-                idx, doc_pickled = await run.stream_queue.get()
-                if doc_pickled is None:
-                    break
-                writer.write(FRAME_HEADER.pack(idx, len(doc_pickled)) + doc_pickled)
-                await writer.drain() # blocks until asyncio buffer size < `run.transfer_buffer_size`
+            batch = bytearray()
+            threshold = run.transfer_buffer_size
+            end_of_stream = False
+
+            while run.client_active and not end_of_stream:
+                while (
+                    run.client_active
+                    and not end_of_stream
+                    and len(batch) < threshold
+                ):
+                    try:
+                        idx, doc_pickled = await asyncio.wait_for(
+                            run.stream_queue.get(), timeout=0.5,
+                        )
+                    except asyncio.TimeoutError:
+                        continue # re-check `client_active` so an idle queue can't hide an abort
+                    if doc_pickled is None:
+                        end_of_stream = True
+                    else:
+                        batch += FRAME_HEADER.pack(idx, len(doc_pickled))
+                        batch += doc_pickled
+
+                if batch and run.client_active:
+                    writer.write(bytes(batch))
+                    batch.clear()
+                    await writer.drain() # `transport.abort()` unblocks this
         except Exception:
             log.exception("stream handler crashed (run_id=%r)", run_id)
         finally:
