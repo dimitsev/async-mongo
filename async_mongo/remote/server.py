@@ -7,7 +7,6 @@ import signal
 import struct
 import threading
 import time
-import tracemalloc
 import traceback
 import typing
 import uuid
@@ -31,46 +30,6 @@ FRAME_HEADER_FORMAT = "!I"
 FRAME_HEADER = struct.Struct(FRAME_HEADER_FORMAT)
 
 CLIENT_INACTIVITY_TIMEOUT = 5.0  # seconds; activity is measured by `get_progress`
-
-# One-shot diagnostic for picture-retention investigation.
-# `_log_traced_total` is microseconds (safe in the event-loop hot path).
-# `_log_memsnap_async` is seconds (CPU-bound); it's offloaded to a worker
-# thread so the asyncio loop keeps running, and is only called at run
-# lifecycle endpoints (not from `get_progress`).
-_DEBUG_MEMORY = True
-_TRACEMALLOC_FRAMES = 10  # depth of each tracked allocation's stack
-_MEMSNAP_INTERVAL = 10.0  # seconds; min spacing of mid-run total reports
-
-if _DEBUG_MEMORY:
-    tracemalloc.start(_TRACEMALLOC_FRAMES)
-
-
-def _log_traced_total(label: str) -> None:
-    if not _DEBUG_MEMORY:
-        return
-    current, peak = tracemalloc.get_traced_memory()
-    log.info("memtotal %s | current=%d MB | peak=%d MB",
-             label, current // 1024**2, peak // 1024**2)
-
-
-def _take_memsnap_blocking(label: str, top_n: int = 3) -> str:
-    snap = tracemalloc.take_snapshot()
-    stats = snap.statistics("traceback")
-    total_mb = sum(s.size for s in stats) // 1024**2
-    lines = [f"memsnap {label} | tracked total = {total_mb} MB | top {top_n} allocators:"]
-    for i, stat in enumerate(stats[:top_n], 1):
-        lines.append(f"  [{i}] {stat.size // 1024**2} MB across {stat.count} blocks at:")
-        for line in stat.traceback.format():
-            lines.append(f"        {line.rstrip()}")
-    return "\n".join(lines)
-
-
-async def _log_memsnap_async(label: str, top_n: int = 3) -> None:
-    if not _DEBUG_MEMORY:
-        return
-    loop = asyncio.get_running_loop()
-    text = await loop.run_in_executor(None, _take_memsnap_blocking, label, top_n)
-    log.info("%s", text)
 
 _SERVER_OWNED_KEYS = [
     "n_semaphore_resolver",
@@ -117,8 +76,6 @@ class Run:
     # one-shot signal completed by `_aborter` so consumer threads stuck on
     # `stream_queue.put` can wake instantly instead of polling
     client_gone: Future = field(default_factory=Future)
-    # throttles `_log_memsnap` calls from `get_progress`
-    last_memsnap_at: float = 0.0
 
 
 class ProcessingService:
@@ -189,11 +146,7 @@ class ProcessingService:
 
     def get_progress(self, run_id: str) -> dict:
         run = self._runs[run_id]
-        now = time.monotonic()
-        run.last_client_activity = now
-        if _DEBUG_MEMORY and now - run.last_memsnap_at > _MEMSNAP_INTERVAL:
-            run.last_memsnap_at = now
-            _log_traced_total(f"midrun run_id={run.run_id} progress={run.progress}")
+        run.last_client_activity = time.monotonic()
         with run.lock:
             return dict(run.progress)
 
@@ -285,8 +238,6 @@ class ProcessingService:
                         find_kwargs = find_kwargs,
                         extract_fn_factory = extract_fn_factory,
                     )
-                    await _log_memsnap_async(f"pre-mongo-close run_id={run.run_id}")
-                await _log_memsnap_async(f"post-mongo-close run_id={run.run_id}")
             except asyncio.CancelledError:
                 log.info("run cancelled: run_id=%s", run.run_id)
                 raise
@@ -304,7 +255,6 @@ class ProcessingService:
                 log.info("run finished: run_id=%s", run.run_id)
             finally:
                 await run.stream_queue.put(None)
-                await _log_memsnap_async(f"post-stream-close run_id={run.run_id}")
                 self._loop.call_later(60, self._runs.pop, run.run_id, None) # in seconds
 
         run.task = self._loop.create_task(_run())
