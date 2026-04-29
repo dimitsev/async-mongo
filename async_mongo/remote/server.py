@@ -10,7 +10,7 @@ import time
 import traceback
 import typing
 import uuid
-from concurrent.futures import ThreadPoolExecutor, Future, FIRST_COMPLETED, wait
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -71,9 +71,6 @@ class Run:
     last_client_activity: float = field(default_factory=time.monotonic)
     client_active: bool = True
     stream_open: bool = False
-    # one-shot signal completed by `_aborter` so consumer threads stuck on
-    # `stream_queue.put` can wake instantly instead of polling
-    client_gone: Future = field(default_factory=Future)
 
 
 class ProcessingService:
@@ -159,7 +156,6 @@ class ProcessingService:
                 return
             
             run.client_active = False
-            run.client_gone.set_result(None) # wakes consumer threads waiting on `stream_queue.put`
             log.warning("aborter: client inactive >%.1fs, cancelling run_id=%s", CLIENT_INACTIVITY_TIMEOUT, run.run_id)
 
             if not run.task.done():
