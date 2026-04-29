@@ -26,7 +26,7 @@ from .logging import DEFAULT_LOG_PATH, setup_logging, install_asyncio_exception_
 log = logging.getLogger("async_mongo.server")
 
 
-FRAME_HEADER_FORMAT = "!I"
+FRAME_HEADER_FORMAT = "!II" # uint32, uint32 (8 bytes)
 FRAME_HEADER = struct.Struct(FRAME_HEADER_FORMAT)
 
 CLIENT_INACTIVITY_TIMEOUT = 5.0  # seconds; activity is measured by `get_progress`
@@ -51,8 +51,6 @@ def _new_progress() -> dict:
         "resolver": 0,
         "consumer": 0,
         "cache_writer": 0,
-        "newly_written": 0,
-        "already_present": 0,
         "error": None,
     }
 
@@ -129,7 +127,7 @@ class ProcessingService:
                 idx, doc_pickled = await run.stream_queue.get()
                 if doc_pickled is None:
                     break
-                writer.write(FRAME_HEADER.pack(len(doc_pickled)) + doc_pickled)
+                writer.write(FRAME_HEADER.pack(idx, len(doc_pickled)) + doc_pickled)
                 await writer.drain() # blocks until asyncio buffer size < `run.transfer_buffer_size`
         except Exception:
             log.exception("stream handler crashed (run_id=%r)", run_id)

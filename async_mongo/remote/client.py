@@ -108,42 +108,42 @@ class MongoStreamerClient:
                 try:
                     while True:
                         header = await stream_reader.readexactly(frame_header.size)
-                        length = frame_header.unpack(header)[0]
-                        doc_pickled = await stream_reader.readexactly(length)
-                        await doc_queue.put(doc_pickled)
+                        idx, doc_length = frame_header.unpack(header)
+                        doc_pickled = await stream_reader.readexactly(doc_length)
+                        await doc_queue.put((idx, doc_pickled))
                 except asyncio.IncompleteReadError as e:
                     if e.partial:
                         raise ConnectionError(f"server connection lost mid-frame ({len(e.partial)} trailing bytes)")
                 finally:
-                    await doc_queue.put(None)
+                    for _ in range(opt.n_threads_client+1):
+                        await doc_queue.put((-1, None))
                     stream_writer.close()
                     await stream_writer.wait_closed()
                     receiver_done.set()
+            
+            loop = asyncio.get_running_loop()
 
             async def parser():
-                tqdm_lock = threading.Lock()
-
-                def unpickle(doc_pickled: bytes) -> dict:
-                    doc = pickle.loads(doc_pickled)
-                    with tqdm_lock:
-                        transfer_bar.update(1)
-                    return doc
-
-                loop = asyncio.get_running_loop()
-
                 with ThreadPoolExecutor(max_workers=opt.n_threads_client) as executor:
-                
-                    async def run_in_thread(doc_pickled: bytes) -> dict:
-                        return await loop.run_in_executor(executor, unpickle, doc_pickled)
+                    buffer = {}
                     
-                    tasks = []
-                    async with asyncio.TaskGroup() as tg:
+                    async def worker():
                         while True:
-                            doc_pickled = await doc_queue.get()
+                            idx, doc_pickled = await doc_queue.get()
                             if doc_pickled is None:
                                 break
-                            tasks.append(tg.create_task(run_in_thread(doc_pickled)))
-                    return [t.result() for t in tasks]
+                            buffer[idx] = await loop.run_in_executor(executor, pickle.loads, doc_pickled)
+                            transfer_bar.update(1)
+                    
+                    async with asyncio.TaskGroup() as tg:
+                        for _ in range(opt.n_threads_client+1):
+                            tg.create_task(worker())
+                    
+                    results = []
+                    for i in range(len(buffer)):
+                        results.append(buffer.pop(i))
+                    
+                    return results
             
             async with asyncio.TaskGroup() as tg:
                 tg.create_task(poller())
