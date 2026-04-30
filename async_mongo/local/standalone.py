@@ -1,5 +1,6 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import functools
 
 import pymongo
 from tqdm.auto import tqdm
