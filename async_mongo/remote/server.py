@@ -2,8 +2,8 @@ import asyncio
 import argparse
 import atexit
 import logging
-import signal
 import pathlib
+import signal
 
 from .parent import ProcessingService
 from .logging import DEFAULT_LOG_PATH, setup_logging, install_asyncio_exception_handler

@@ -1,14 +1,14 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
+from dataclasses import dataclass, field
 import logging
 import multiprocessing
 import queue
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
 
-from .child import _child_main, FRAME_HEADER_FORMAT
+from .child import _child, FRAME_HEADER_FORMAT
 from ..options import Options
 
 
@@ -108,7 +108,7 @@ class ProcessingService:
         error_queue = self._mp_ctx.Queue(maxsize=1)
 
         process = self._mp_ctx.Process(
-            target = _child_main,
+            target = _child,
             name = f"async_mongo-child-{opt.mongo_host}",
             kwargs = dict(
                 send_conn = send_conn,

@@ -1,11 +1,11 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import ctypes
 import multiprocessing
 import pickle
 import struct
 import traceback
 import typing
-from concurrent.futures import ThreadPoolExecutor
 
 import pymongo
 
@@ -19,7 +19,7 @@ FRAME_HEADER_FORMAT = "!II" # uint32, uint32 (8 bytes)
 FRAME_HEADER = struct.Struct(FRAME_HEADER_FORMAT)
 
 
-async def _child_async_main(
+async def _find_and_process(
     send_conn: multiprocessing.connection.Connection,
     progress_array: ctypes.Array[ctypes.c_long], # dynamically generated `multiprocessing.sharedctypes.c_long_Array_5`, int64: https://docs.python.org/3/library/array.html#module-array
     opt: Options,
@@ -144,7 +144,7 @@ async def _child_async_main(
                 tg.create_task(cache_writer())
 
 
-def _child_main(
+def _child(
     send_conn: multiprocessing.connection.Connection,
     progress_array: ctypes.Array[ctypes.c_long], # dynamically generated `multiprocessing.sharedctypes.c_long_Array_5`, int64: https://docs.python.org/3/library/array.html#module-array
     error_queue: multiprocessing.queues.Queue,
@@ -160,7 +160,7 @@ def _child_main(
     try:
         opt = Options(**opts)
         extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
-        asyncio.run(_child_async_main(
+        asyncio.run(_find_and_process(
             send_conn = send_conn,
             progress_array = progress_array,
             opt = opt,
