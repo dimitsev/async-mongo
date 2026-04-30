@@ -12,7 +12,7 @@ import pymongo
 from ..options import Options
 from ..link_resolvers import get_link_resolver
 from ..process_fns import get_process_fn
-from ..cache import get_cache_sink
+from ..cache import generate_cache_docs
 
 
 FRAME_HEADER_FORMAT = "!II" # uint32, uint32 (8 bytes)
@@ -80,7 +80,7 @@ async def _find_and_process(
 
         loop = asyncio.get_running_loop()
         if opt.do_cache_writes:
-            cache_sink = get_cache_sink(cache_queue=cache_queue, opt=opt)
+            make_cache_docs = functools.partial(generate_cache_docs, opt=opt)
 
         async def consumer():
 
@@ -88,7 +88,7 @@ async def _find_and_process(
                 doc_processed, extracted = process_fn(doc)
                 return pickle.dumps(doc_processed), extracted
 
-            with ThreadPoolExecutor(max_workers=opt.n_threads_consumer, thread_name_prefix="child-process") as executor:
+            with ThreadPoolExecutor(max_workers=opt.n_threads_consumer, thread_name_prefix="child-process") as process_executor:
                 with ThreadPoolExecutor(max_workers=1, thread_name_prefix="child-pipe-send") as send_executor:
 
                     async def worker():
@@ -96,13 +96,14 @@ async def _find_and_process(
                             idx, doc = await processing_queue.get()
                             if doc is None:
                                 break
-                            doc_pickled, extracted = await loop.run_in_executor(executor, process_and_pickle, doc)
+                            doc_pickled, extracted = await loop.run_in_executor(process_executor, process_and_pickle, doc)
                             frame = FRAME_HEADER.pack(idx, len(doc_pickled)) + doc_pickled
                             # serialise pipe writes through one thread; send_bytes blocks on a full pipe
                             await loop.run_in_executor(send_executor, send_conn.send_bytes, frame)
                             progress_array[3] += 1
                             if opt.do_cache_writes:
-                                await cache_sink(extracted)
+                                c_docs = make_cache_docs(extracted)
+                                await cache_queue.put(c_docs)
 
                     async with asyncio.TaskGroup() as tg:
                         for _ in range(opt.n_threads_consumer + 1):

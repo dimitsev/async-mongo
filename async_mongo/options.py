@@ -134,7 +134,7 @@ class Options:
 
     r"""These are populated once during the pipeline (from other fields
     and from `extract_fn_kwargs`). They are part of `opt` so that shared
-    helpers (`get_link_resolver`, `get_cache_sink`, ...) can read them
+    helpers (`get_link_resolver`, `generate_cache_docs`, ...) can read them
     off the single opt object without re-deriving them."""
 
     use_cache: bool = None

@@ -7,7 +7,7 @@ from tqdm.auto import tqdm
 from ..options import Options
 from ..link_resolvers import get_link_resolver, normalize_link_resolver
 from ..process_fns import get_process_fn
-from ..cache import get_cache_sink
+from ..cache import generate_cache_docs
 
 
 async def find_and_process(
@@ -89,7 +89,7 @@ async def find_and_process(
 
     loop = asyncio.get_running_loop()
     if opt.do_cache_writes:
-        cache_sink = get_cache_sink(cache_queue=cache_queue, opt=opt)
+        make_cache_docs = functools.partial(generate_cache_docs, opt=opt)
     
     async def consumer() -> list[dict]:
         with tqdm_bar("processing (CPU-limited)", 2, opt.show_consumer_progress) as bar:
@@ -104,7 +104,8 @@ async def find_and_process(
                         buffer[idx], extracted = await loop.run_in_executor(executor, process_fn, doc)
                         bar.update(1)
                         if opt.do_cache_writes:
-                            await cache_sink(extracted)
+                            c_docs = make_cache_docs(extracted)
+                            await cache_queue.put(c_docs)
                 
                 async with asyncio.TaskGroup() as tg:
                     for _ in range(opt.n_threads_consumer+1):

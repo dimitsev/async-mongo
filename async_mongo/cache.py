@@ -1,9 +1,6 @@
-import typing
-import asyncio
 import datetime
 
 import pymongo
-import bson
 
 from .encoding import mongo_encode_sync, mongo_decode_sync
 from .options import Options
@@ -72,33 +69,15 @@ async def link_resolver_apply_cache(
         return doc, cache_misses
 
 
-def get_cache_sink(
-    cache_queue: asyncio.Queue,
-    opt: Options, # reads `extract_hash` off `opt`
-) -> typing.Callable:
+def generate_cache_docs(opt: Options, extracted: dict) -> list[dict]:
 
-    r"""Builds a thread-safe, fire-and-forget `cache_sink(pictures_id, pic_key,
-    extracted)` that packages the cache doc and schedules it onto the event
-    loop via `call_soon_threadsafe`. Consumer threads never block.
-    The returned callable has a `shot_done(had_writes)` attribute that pushes
-    a per-shot-document completion marker onto the same queue."""
-
-    async def cache_sink(
-        extracted: dict,
-    ):
-        pictures_id = extracted.pop("pictures_id")
-        t = datetime.datetime.now(datetime.timezone.utc)
-        
-        docs = []
-        for pic_key, extr in extracted.items():
-            docs.append({
-                "pictures_id": pictures_id,
-                "picture_key": pic_key.removeprefix("pictures."),
-                "extract_hash": opt.extract_hash,
-                "date": t,
-                "extracted": mongo_encode_sync(extr),
-            })
-        
-        await cache_queue.put(docs)
-
-    return cache_sink
+    pictures_id = extracted.pop("pictures_id")
+    t = datetime.datetime.now(datetime.timezone.utc)
+    
+    return [{
+        "pictures_id": pictures_id,
+        "picture_key": pic_key.removeprefix("pictures."),
+        "extract_hash": opt.extract_hash,
+        "date": t,
+        "extracted": mongo_encode_sync(extr),
+    } for pic_key, extr in extracted.items()]
