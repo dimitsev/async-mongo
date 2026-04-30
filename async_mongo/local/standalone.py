@@ -132,7 +132,7 @@ async def find_and_process(
                         if docs is None:
                             break
                         if docs:
-                            batch += docs
+                            batch.extend(docs)
                             if len(batch) >= opt.cache_writer_batch_size:
                                 await cache_coll.insert_many(batch)
                                 batch = []

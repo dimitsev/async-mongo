@@ -1,20 +1,20 @@
 import asyncio
 import logging
 import os
-from pathlib import Path
+import pathlib
 
 
 # resolves to `<repo>/docker/logs/server.log`. Inside the docker
 # container this lands on the host via the bind mount in `compose.yaml`,
 # so logs survive `docker-compose up -d --force-recreate`. The parent
 # directory is auto-created by `setup_logging`.
-DEFAULT_LOG_PATH = Path(__file__).resolve().parents[2] / "docker" / "logs" / "server.log"
+DEFAULT_LOG_PATH = pathlib.Path(__file__).resolve().parents[2] / "docker" / "logs" / "server.log"
 
 LOG_FORMAT = "%(asctime)s %(levelname)-8s [%(name)s] %(message)s"
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
-def _rotate_existing(log_path: Path) -> Path:
+def _rotate_existing(log_path: pathlib.Path) -> pathlib.Path:
     r"""If `log_path` exists, rename it to `<log_path>.previous`, overwriting
     any pre-existing `.previous`. Returns the path of the previous log."""
     previous = log_path.with_name(log_path.name + ".previous")
@@ -23,7 +23,7 @@ def _rotate_existing(log_path: Path) -> Path:
     return previous
 
 
-def setup_logging(log_path: Path) -> logging.Logger:
+def setup_logging(log_path: pathlib.Path) -> logging.Logger:
     r"""Configure logging to both `log_path` and stderr, formatted identically.
     Rotates `log_path` once at startup: if it exists, it's renamed to
     `<name>.previous` (clobbering any prior `.previous`).
@@ -32,7 +32,7 @@ def setup_logging(log_path: Path) -> logging.Logger:
     loggers via `logging.getLogger("async_mongo.<sub>")`; they all
     propagate to the root and end up in the same sinks."""
 
-    log_path = Path(log_path)
+    log_path = pathlib.Path(log_path)
     log_path.parent.mkdir(parents=True, exist_ok=True)
     previous = _rotate_existing(log_path)
 
@@ -64,7 +64,7 @@ def install_asyncio_exception_handler(
     (the ones that would otherwise only surface as stderr warnings or be
     swallowed entirely) to `log`. Without this, `loop.create_task(...)`
     coroutines that raise without being awaited - here, `_aborter` and
-    `_handle_stream` - go silent."""
+    `_streamer` - go silent."""
 
     def handler(loop, context):
         message = context.get("message", "asyncio: unhandled exception")
