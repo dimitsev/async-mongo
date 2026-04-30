@@ -2,7 +2,9 @@ import asyncio
 import argparse
 import atexit
 import logging
+import multiprocessing as mp
 import pickle
+import queue as queue_module
 import signal
 import struct
 import time
@@ -30,6 +32,10 @@ FRAME_HEADER = struct.Struct(FRAME_HEADER_FORMAT)
 
 CLIENT_INACTIVITY_TIMEOUT = 5.0  # seconds; activity is measured by `get_progress`
 
+# layout of `progress_array`: [producer, resolver, consumer, cache_writer, n_docs].
+# n_docs starts at -1 ("not yet computed") so we can distinguish from 0.
+_N_DOCS_IDX = 4
+
 _SERVER_OWNED_KEYS = [
     "n_workers_resolver",
     "n_threads_consumer",
@@ -43,30 +49,190 @@ _SERVER_OWNED_KEYS = [
 ]
 
 
-def _new_progress() -> dict:
-    return {
-        "n_docs": None,
-        "producer": 0,
-        "resolver": 0,
-        "consumer": 0,
-        "cache_writer": 0,
-        "error": None,
-    }
+def _child_main(
+    child_conn,
+    progress_array,
+    error_queue,
+    opts: dict,
+    extract_fn_kwargs: dict,
+    find_kwargs: dict,
+):
+    r"""Entry point for the find-and-process subprocess. Runs in a fresh
+    Python interpreter (spawn context). Owns its own asyncio loop, mongo
+    connection pool and CPU thread pool. Contact with the parent is
+    limited to: the pipe (`child_conn`, framed pickled docs), the shared
+    progress array, and a one-shot error queue."""
+    try:
+        opt = Options(**opts)
+        extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
+        asyncio.run(_child_async_main(
+            child_conn = child_conn,
+            progress_array = progress_array,
+            opt = opt,
+            extract_fn_kwargs = extract_fn_kwargs,
+            find_kwargs = find_kwargs,
+            extract_fn_factory = extract_fn_factory,
+        ))
+    except Exception as e:
+        try:
+            error_queue.put_nowait({
+                "type": type(e).__name__,
+                "module": type(e).__module__,
+                "args": [repr(a) for a in e.args],
+                "attrs": {k: repr(v) for k, v in vars(e).items()},
+                "traceback": "".join(traceback.format_exception(e)),
+            })
+        except Exception:
+            pass
+    finally:
+        try:
+            child_conn.close()
+        except Exception:
+            pass
+
+
+async def _child_async_main(
+    child_conn,
+    progress_array,
+    opt: Options,
+    extract_fn_kwargs: dict,
+    find_kwargs: dict,
+    extract_fn_factory: typing.Callable,
+):
+    loop = asyncio.get_running_loop()
+    send_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="child-pipe-send")
+
+    try:
+        async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.mongo_host, opt.mongo_port) as mongo:
+            link_resolver = get_link_resolver(opt)
+
+            process_fn = get_process_fn(
+                extract_fn = extract_fn_factory(**extract_fn_kwargs),
+                opt = opt,
+            )
+
+            doc_coll = mongo[opt.database][opt.doc_collection]
+            if opt.do_cache_writes:
+                cache_coll = mongo[opt.database][opt.cache_collection]
+
+            count_kwargs = {k: v for k, v in find_kwargs.items() if k in ["skip", "limit", "collation", "hint"]}
+            n_docs = await doc_coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
+            progress_array[_N_DOCS_IDX] = n_docs
+
+            loading_queue = asyncio.Queue(maxsize=opt.loading_queue_size)
+            processing_queue = asyncio.Queue(maxsize=opt.processing_queue_size)
+            if opt.do_cache_writes:
+                cache_queue = asyncio.Queue(maxsize=opt.cache_queue_size)
+
+            async def producer():
+                async with doc_coll.find(**find_kwargs) as cursor:
+                    idx = 0
+                    async for doc in cursor:
+                        await loading_queue.put((idx, doc))
+                        progress_array[0] += 1
+                        idx += 1
+                    for _ in range(opt.n_workers_resolver):
+                        await loading_queue.put((-1, None))
+
+            async def resolver():
+                async with link_resolver(mongo=mongo, opt=opt) as resolve:
+
+                    async def worker():
+                        while True:
+                            idx, doc = await loading_queue.get()
+                            if doc is None:
+                                break
+                            doc_resolved = await resolve(doc)
+                            await processing_queue.put((idx, doc_resolved))
+                            progress_array[1] += 1
+
+                    async with asyncio.TaskGroup() as tg:
+                        for _ in range(opt.n_workers_resolver):
+                            tg.create_task(worker())
+
+                    for _ in range(opt.n_threads_consumer + 1):
+                        await processing_queue.put((-1, None))
+
+            if opt.do_cache_writes:
+                cache_sink = get_cache_sink(cache_queue=cache_queue, opt=opt)
+
+            async def consumer():
+
+                def process_and_pickle(doc: dict) -> tuple[bytes, dict]:
+                    doc_processed, extracted = process_fn(doc)
+                    return pickle.dumps(doc_processed), extracted
+
+                with ThreadPoolExecutor(max_workers=opt.n_threads_consumer, thread_name_prefix="child-process") as executor:
+
+                    async def worker():
+                        while True:
+                            idx, doc = await processing_queue.get()
+                            if doc is None:
+                                break
+                            doc_pickled, extracted = await loop.run_in_executor(executor, process_and_pickle, doc)
+                            frame = FRAME_HEADER.pack(idx, len(doc_pickled)) + doc_pickled
+                            # serialise pipe writes through one thread; send_bytes blocks on a full pipe
+                            await loop.run_in_executor(send_executor, child_conn.send_bytes, frame)
+                            progress_array[2] += 1
+                            if opt.do_cache_writes:
+                                await cache_sink(extracted)
+
+                    async with asyncio.TaskGroup() as tg:
+                        for _ in range(opt.n_threads_consumer + 1):
+                            tg.create_task(worker())
+
+                if opt.do_cache_writes:
+                    for _ in range(opt.n_workers_cache_writer):
+                        await cache_queue.put(None)
+
+            if opt.do_cache_writes:
+                async def cache_writer():
+
+                    async def worker():
+                        batch = []
+
+                        while True:
+                            docs = await cache_queue.get()
+                            if docs is None:
+                                break
+                            if docs:
+                                batch += docs
+                                if len(batch) >= opt.cache_writer_batch_size:
+                                    await cache_coll.insert_many(batch)
+                                    batch = []
+                            progress_array[3] += 1
+
+                        if batch:
+                            await cache_coll.insert_many(batch)
+
+                    async with asyncio.TaskGroup() as tg:
+                        for _ in range(opt.n_workers_cache_writer):
+                            tg.create_task(worker())
+
+            async with asyncio.TaskGroup() as tg:
+                tg.create_task(producer())
+                tg.create_task(resolver())
+                tg.create_task(consumer())
+                if opt.do_cache_writes:
+                    tg.create_task(cache_writer())
+    finally:
+        send_executor.shutdown(wait=True)
 
 
 @dataclass
 class Run:
-    
-    run_id: str
-    progress: dict
-    stream_queue: asyncio.Queue
-    stream_claimed: bool = False
-    transfer_buffer_size: int | None = None
 
-    ### for cancellation via `_aborter` ###
-    task: asyncio.Task | None = None
+    run_id: str
+    transfer_buffer_size: int
+    process: typing.Any  # mp.Process
+    parent_conn: typing.Any  # mp.connection.Connection (read end of the pipe)
+    progress_array: typing.Any  # mp.Array of int64
+    error_queue: typing.Any  # mp.Queue (maxsize=1)
+
+    stream_claimed: bool = False
     stream_task: asyncio.Task | None = None
     last_client_activity: float = field(default_factory=time.monotonic)
+    cached_error: dict | None = None
 
 
 class ProcessingService:
@@ -76,6 +242,7 @@ class ProcessingService:
         self._runs: dict[str, Run] = {}
         self._n_bytes_run_id = len(self._new_run_id())
         self._server_opt = Options.m1()
+        self._mp_ctx = mp.get_context("spawn")
 
 
     def _new_run_id(self) -> str:
@@ -91,12 +258,15 @@ class ProcessingService:
         writer: asyncio.StreamWriter,
     ):
 
-        """Streams length-prefixed pickled docs to one client. The client
-        must write its run_id (`self._n_bytes_run_id` ASCII bytes) first
-        so we know which run's queue to drain."""
+        """Streams length-prefixed pickled docs to one client. Frames
+        come from the find-and-process subprocess via `run.parent_conn`,
+        get coalesced into batches of at least `opt.transfer_buffer_size`
+        bytes, and are written to the TCP stream. The client must send
+        its run_id (`self._n_bytes_run_id` ASCII bytes) first."""
 
         run_id = None
         run = None
+        recv_executor = None
         try:
             run_id = (await reader.readexactly(self._n_bytes_run_id)).decode("ascii")
             run = self._runs.get(run_id)
@@ -110,23 +280,26 @@ class ProcessingService:
             run.stream_task = asyncio.current_task()
             log.info("stream: client attached, run_id=%s", run_id)
 
+            loop = asyncio.get_running_loop()
+            recv_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"stream-recv-{run_id}")
             batch_queue = asyncio.Queue(maxsize=1)
 
             async def filler():
                 batch = bytearray()
-                end_of_stream = False
-                while not end_of_stream:
-                    while not end_of_stream and len(batch) < run.transfer_buffer_size:
-                        idx, doc_pickled = await run.stream_queue.get()
-                        if doc_pickled is None:
-                            end_of_stream = True
-                        else:
-                            batch += FRAME_HEADER.pack(idx, len(doc_pickled))
-                            batch += doc_pickled
+                try:
+                    while True:
+                        try:
+                            frame = await loop.run_in_executor(recv_executor, run.parent_conn.recv_bytes)
+                        except (EOFError, OSError):
+                            break # child closed its end (natural finish or termination)
+                        batch += frame
+                        if len(batch) >= run.transfer_buffer_size:
+                            await batch_queue.put(bytes(batch))
+                            batch.clear()
                     if batch:
                         await batch_queue.put(bytes(batch))
-                        batch.clear()
-                await batch_queue.put(None)
+                finally:
+                    await batch_queue.put(None)
 
             async def sender():
                 while True:
@@ -139,23 +312,43 @@ class ProcessingService:
             async with asyncio.TaskGroup() as tg:
                 tg.create_task(filler())
                 tg.create_task(sender())
-            
+
         except Exception:
             log.exception("stream handler crashed (run_id=%r)", run_id)
         finally:
+            if recv_executor is not None:
+                recv_executor.shutdown(wait=False)
             writer.close()
             try:
                 await writer.wait_closed() # wait for TCP connection to close (= all data reaches client)
             except Exception:
                 log.exception("stream: error while closing writer (run_id=%r)", run_id)
             if run is not None:
+                try:
+                    run.parent_conn.close()
+                except Exception:
+                    pass
                 log.info("stream: closed, run_id=%s", run_id)
 
 
     def get_progress(self, run_id: str) -> dict:
         run = self._runs[run_id]
         run.last_client_activity = time.monotonic()
-        return dict(run.progress)
+        n_docs_raw = run.progress_array[_N_DOCS_IDX]
+        if run.cached_error is None:
+            try:
+                run.cached_error = run.error_queue.get_nowait()
+                log.warning("run %s reported error: %s", run_id, run.cached_error.get("type"))
+            except queue_module.Empty:
+                pass
+        return {
+            "n_docs": n_docs_raw if n_docs_raw >= 0 else None,
+            "producer": run.progress_array[0],
+            "resolver": run.progress_array[1],
+            "consumer": run.progress_array[2],
+            "cache_writer": run.progress_array[3],
+            "error": run.cached_error,
+        }
 
 
     async def _aborter(self, run: Run):
@@ -163,32 +356,41 @@ class ProcessingService:
             while (time_until_cancel := run.last_client_activity + CLIENT_INACTIVITY_TIMEOUT - time.monotonic()) > 0:
                 await asyncio.sleep(max(0.1, time_until_cancel))
 
+            process_alive = run.process.is_alive()
             stream_done = run.stream_task is None or run.stream_task.done()
-            
-            if run.task.done() and stream_done:
+
+            if not process_alive and stream_done:
                 log.info("aborter: exited naturally, run_id=%s", run.run_id)
+                self._loop.call_later(60, self._cleanup_run, run.run_id) # 60s grace for late progress polls
                 return
 
-            log.warning("aborter: client inactive >%.1fs, cancelling run_id=%s", CLIENT_INACTIVITY_TIMEOUT, run.run_id)
+            log.warning("aborter: client inactive >%.1fs, killing run_id=%s (pid=%s)",
+                        CLIENT_INACTIVITY_TIMEOUT, run.run_id, run.process.pid)
+
+            if process_alive:
+                run.process.terminate()
+                await self._loop.run_in_executor(None, run.process.join, 5.0)
+                if run.process.is_alive():
+                    log.warning("aborter: SIGTERM ignored, sending SIGKILL (run_id=%s)", run.run_id)
+                    run.process.kill()
+                    await self._loop.run_in_executor(None, run.process.join)
 
             if run.stream_task is not None and not run.stream_task.done():
                 run.stream_task.cancel()
 
-            if not run.task.done():
-                run.task.cancel()
-                while not run.task.done():
-                    try:
-                        await asyncio.wait_for(run.stream_queue.get(), timeout=0.5)
-                        # drain so `_run`'s `finally: stream_queue.put((-1, None))`
-                        # doesn't block on a full queue: cancel only raises
-                        # CancelledError once, so the fresh await in `_run`'s
-                        # finally is not interrupted by it
-                    except asyncio.TimeoutError:
-                        pass
-
-            self._runs.pop(run.run_id, None) # `_run`'s deferred pop will no-op
+            self._cleanup_run(run.run_id)
         except Exception:
             log.exception("aborter crashed (run_id=%s)", run.run_id)
+
+
+    def _cleanup_run(self, run_id: str):
+        run = self._runs.pop(run_id, None)
+        if run is None:
+            return
+        try:
+            run.parent_conn.close()
+        except Exception:
+            pass
 
 
     def start(
@@ -210,7 +412,7 @@ class ProcessingService:
                 len(overridden),
                 ", ".join(f"{k}: {c!r}->{s!r}" for k, (c, s) in overridden.items()),
             )
-        
+
         for k in _SERVER_OWNED_KEYS:
             opts[k] = getattr(self._server_opt, k)
 
@@ -224,47 +426,34 @@ class ProcessingService:
         if opt.keep_pictures:
             raise ValueError(f"`load_remote()` does not support `opt.keep_pictures=True`. Use `load_local()`.")
 
-        extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
+        opt.resolve_runtime(extract_fn_kwargs) # populate `do_cache_writes` etc; child re-resolves for itself
+
+        progress_array = self._mp_ctx.Array("q", [0, 0, 0, 0, -1], lock=False)
+        error_queue = self._mp_ctx.Queue(maxsize=1)
+        parent_conn, child_conn = self._mp_ctx.Pipe(duplex=False)
+
+        process = self._mp_ctx.Process(
+            target = _child_main,
+            args = (child_conn, progress_array, error_queue, opts, extract_fn_kwargs, find_kwargs),
+            name = f"async_mongo-child-{opt.mongo_host}",
+        )
+        process.daemon = True
+        process.start()
+        child_conn.close() # parent's write end ref must be closed for the child's close to surface as EOF here
 
         run = Run(
             run_id = self._new_run_id(),
-            progress = _new_progress(),
-            stream_queue = asyncio.Queue(maxsize=opt.stream_queue_size),
             transfer_buffer_size = opt.transfer_buffer_size,
+            process = process,
+            parent_conn = parent_conn,
+            progress_array = progress_array,
+            error_queue = error_queue,
         )
         self._runs[run.run_id] = run
 
-        async def _run():
-            log.info("run started: run_id=%s, mongo=%s:%d, db=%s", run.run_id, opt.mongo_host, opt.mongo_port, opt.database)
-            try:
-                async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.mongo_host, opt.mongo_port) as mongo:
-                    await self._find_and_process(
-                        run = run,
-                        mongo = mongo,
-                        opt = opt,
-                        extract_fn_kwargs = extract_fn_kwargs,
-                        find_kwargs = find_kwargs,
-                        extract_fn_factory = extract_fn_factory,
-                    )
-            except asyncio.CancelledError:
-                log.info("run cancelled: run_id=%s", run.run_id)
-                raise
-            except Exception as e:
-                log.exception("run failed: run_id=%s", run.run_id)
-                run.progress["error"] = {
-                    "type": type(e).__name__,
-                    "module": type(e).__module__,
-                    "args": [repr(a) for a in e.args],
-                    "attrs": {k: repr(v) for k, v in vars(e).items()},
-                    "traceback": "".join(traceback.format_exception(e)),
-                }
-            else:
-                log.info("run finished: run_id=%s", run.run_id)
-            finally:
-                await run.stream_queue.put((-1, None))
-                self._loop.call_later(60, self._runs.pop, run.run_id, None) # in seconds
+        log.info("run started: run_id=%s, mongo=%s:%d, db=%s, child_pid=%s",
+                 run.run_id, opt.mongo_host, opt.mongo_port, opt.database, process.pid)
 
-        run.task = self._loop.create_task(_run())
         self._loop.create_task(self._aborter(run))
 
         bar_descriptions = {
@@ -274,134 +463,12 @@ class ProcessingService:
         }
         if opt.do_cache_writes:
             bar_descriptions["cache_writer"] = ("cache writing (network)", opt.show_cache_writer_progress)
-        
+
         return {
             "run_id": run.run_id,
             "bar_descriptions": bar_descriptions,
             "frame_header_format": FRAME_HEADER_FORMAT,
         }
-
-
-    async def _find_and_process(
-        self,
-        run: Run,
-        mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient,
-        opt: Options,
-        extract_fn_kwargs: dict,
-        find_kwargs: dict,
-        extract_fn_factory: typing.Callable,
-    ):
-        link_resolver = get_link_resolver(opt)
-
-        process_fn = get_process_fn(
-            extract_fn = extract_fn_factory(**extract_fn_kwargs),
-            opt = opt,
-        )
-
-        doc_coll = mongo[opt.database][opt.doc_collection]
-        if opt.do_cache_writes:
-            cache_coll = mongo[opt.database][opt.cache_collection]
-
-        count_kwargs = {k: v for k, v in find_kwargs.items() if k in ["skip", "limit", "collation", "hint"]}
-        n_docs = await doc_coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
-
-        run.progress["n_docs"] = n_docs
-        
-        loading_queue = asyncio.Queue(maxsize=opt.loading_queue_size)
-        processing_queue = asyncio.Queue(maxsize=opt.processing_queue_size)
-        if opt.do_cache_writes:
-            cache_queue = asyncio.Queue(maxsize=opt.cache_queue_size)
-
-        async def producer():
-            async with doc_coll.find(**find_kwargs) as cursor:
-                idx = 0
-                async for doc in cursor:
-                    await loading_queue.put((idx, doc))
-                    run.progress["producer"] += 1
-                    idx += 1
-                for _ in range(opt.n_workers_resolver):
-                    await loading_queue.put((-1, None))
-
-        async def resolver():
-            async with link_resolver(mongo=mongo, opt=opt) as resolve:
-                
-                async def worker():
-                    while True:
-                        idx, doc = await loading_queue.get()
-                        if doc is None:
-                            break
-                        doc_resolved = await resolve(doc)
-                        await processing_queue.put((idx, doc_resolved))
-                        run.progress["resolver"] += 1
-                
-                async with asyncio.TaskGroup() as tg:
-                    for _ in range(opt.n_workers_resolver):
-                        tg.create_task(worker())
-
-                for _ in range(opt.n_threads_consumer+1):
-                    await processing_queue.put((-1, None))
-
-        loop = self._loop
-        if opt.do_cache_writes:
-            cache_sink = get_cache_sink(cache_queue=cache_queue, opt=opt)
-
-        async def consumer():
-
-            def process_and_pickle(doc: dict) -> tuple[bytes, dict]:
-                doc_processed, extracted = process_fn(doc)
-                return pickle.dumps(doc_processed), extracted
-
-            with ThreadPoolExecutor(max_workers=opt.n_threads_consumer) as executor:
-                
-                async def worker():
-                    while True:
-                        idx, doc = await processing_queue.get()
-                        if doc is None:
-                            break
-                        doc_pickled, extracted = await loop.run_in_executor(executor, process_and_pickle, doc)
-                        await run.stream_queue.put((idx, doc_pickled))
-                        run.progress["consumer"] += 1
-                        if opt.do_cache_writes:
-                            await cache_sink(extracted)
-                
-                async with asyncio.TaskGroup() as tg:
-                    for _ in range(opt.n_threads_consumer+1):
-                        tg.create_task(worker())
-            
-            if opt.do_cache_writes:
-                for _ in range(opt.n_workers_cache_writer):
-                    await cache_queue.put(None)
-        
-        if opt.do_cache_writes:
-            async def cache_writer():
-                    
-                    async def worker():
-                        batch = []
-                        
-                        while True:
-                            docs = await cache_queue.get()
-                            if docs is None:
-                                break
-                            if docs:
-                                batch += docs
-                                if len(batch) >= opt.cache_writer_batch_size:
-                                    await cache_coll.insert_many(batch)
-                                    batch = []
-                            run.progress["cache_writer"] += 1
-                        
-                        if batch:
-                            await cache_coll.insert_many(batch)
-                        
-                    async with asyncio.TaskGroup() as tg:
-                        for _ in range(opt.n_workers_cache_writer):
-                            tg.create_task(worker())
-        
-        async with asyncio.TaskGroup() as tg:
-            tg.create_task(producer())
-            tg.create_task(resolver())
-            tg.create_task(consumer())
-            if opt.do_cache_writes:
-                tg.create_task(cache_writer())
 
 
 def serve(
