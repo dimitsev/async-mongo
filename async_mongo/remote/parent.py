@@ -4,6 +4,8 @@ import ctypes
 from dataclasses import dataclass, field
 import logging
 import multiprocessing
+import multiprocessing.connection
+import multiprocessing.queues
 import queue
 import time
 import uuid
@@ -20,7 +22,7 @@ class Run:
 
     run_id: str # for unique identification
     # dynamically generated `multiprocessing.sharedctypes.c_long_Array_5`, int64: https://docs.python.org/3/library/array.html#module-array
-    progress_array: ctypes.Array[ctypes.c_long], # for child process
+    progress_array: ctypes.Array[ctypes.c_long] # for child process
     error_queue: multiprocessing.queues.Queue # for child process
     transfer_buffer_size: int # for `_streamer`
     recv_conn: multiprocessing.connection.Connection # for `_streamer` and `_aborter`

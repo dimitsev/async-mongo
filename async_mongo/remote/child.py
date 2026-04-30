@@ -1,7 +1,8 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
-import multiprocessing
+import multiprocessing.connection
+import multiprocessing.queues
 import pickle
 import struct
 import traceback
