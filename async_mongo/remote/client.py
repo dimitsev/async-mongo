@@ -57,7 +57,7 @@ class MongoStreamerClient:
         # wait for n_docs to be known
         while True:
             progress = await self.rpc_client.get_progress(run_config["run_id"])
-            if progress["n_docs"] is not None or progress["error"] is not None:
+            if progress["n_docs"] >= 0 or progress["error"] is not None:
                 break
             await asyncio.sleep(0.1)
 

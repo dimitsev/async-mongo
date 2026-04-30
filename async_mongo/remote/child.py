@@ -77,7 +77,7 @@ async def _find_and_process(
                     for _ in range(opt.n_workers_resolver):
                         tg.create_task(worker())
 
-                for _ in range(opt.n_threads_consumer + 1):
+                for _ in range(opt.n_workers_consumer):
                     await processing_queue.put((-1, None))
 
         loop = asyncio.get_running_loop()
@@ -99,7 +99,9 @@ async def _find_and_process(
                             if doc is None:
                                 break
                             doc_pickled, extracted = await loop.run_in_executor(process_executor, process_and_pickle, doc)
-                            frame = FRAME_HEADER.pack(idx, len(doc_pickled)) + doc_pickled
+                            frame = bytearray()
+                            frame.extend(FRAME_HEADER.pack(idx, len(doc_pickled)))
+                            frame.extend(doc_pickled)
                             # serialise pipe writes through one thread; send_bytes blocks on a full pipe
                             await loop.run_in_executor(send_executor, send_conn.send_bytes, frame)
                             progress_array[3] += 1
@@ -108,7 +110,7 @@ async def _find_and_process(
                                 await cache_queue.put(c_docs)
 
                     async with asyncio.TaskGroup() as tg:
-                        for _ in range(opt.n_threads_consumer + 1):
+                        for _ in range(opt.n_workers_consumer):
                             tg.create_task(worker())
 
             if opt.do_cache_writes:

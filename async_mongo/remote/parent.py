@@ -46,17 +46,17 @@ N_BYTES_RUN_ID = len(new_run_id({}))
 
 CLIENT_INACTIVITY_TIMEOUT = 5.0  # seconds; activity is measured by `get_progress`
 
-_SERVER_OWNED_KEYS = [
-    "n_workers_resolver",
-    "n_threads_consumer",
-    "n_workers_cache_writer",
-    "n_threads_client",
-    "loading_queue_size",
-    "processing_queue_size",
-    "stream_queue_size",
-    "transfer_buffer_size",
-    "cache_writer_batch_size",
-]
+_SERVER_OWNED_KEYS = []
+#     "n_workers_resolver",
+#     "n_threads_consumer",
+#     "n_workers_cache_writer",
+#     "n_threads_client",
+#     "loading_queue_size",
+#     "processing_queue_size",
+#     "stream_queue_size",
+#     "transfer_buffer_size",
+#     "cache_writer_batch_size",
+# ]
 
 
 class ProcessingService:
@@ -106,7 +106,7 @@ class ProcessingService:
         recv_conn, send_conn = self._mp_ctx.Pipe(duplex=False)
         # layout of `progress_array`: [producer, resolver, consumer, cache_writer, n_docs].
         # n_docs starts at -1 ("not yet computed") so we can distinguish from 0.
-        progress_array = self._mp_ctx.Array("q", [0, 0, 0, 0, -1], lock=False)
+        progress_array = self._mp_ctx.Array("q", [-1, 0, 0, 0, 0], lock=False)
         error_queue = self._mp_ctx.Queue(maxsize=1)
 
         process = self._mp_ctx.Process(
@@ -160,8 +160,6 @@ class ProcessingService:
         run = self._runs[run_id]
         run.last_client_activity = time.monotonic()
         
-        n_docs = run.progress_array[0]
-        
         if run.cached_error is None:
             try:
                 run.cached_error = run.error_queue.get_nowait()
@@ -170,7 +168,7 @@ class ProcessingService:
                 pass
         
         return {
-            "n_docs": n_docs if n_docs >= 0 else None,
+            "n_docs": run.progress_array[0],
             "producer": run.progress_array[1],
             "resolver": run.progress_array[2],
             "consumer": run.progress_array[3],

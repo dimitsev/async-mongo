@@ -102,16 +102,17 @@ class Options:
 
     ### maximum numbers of concurrent calls ###
     # default values were tested to be best on 6 CPU cores and 10 Gbit/s link to NAS
-    n_workers_resolver: int = 4 # fetches from pic_collection and cache_collection
-    n_threads_consumer: int = 1 # threads execute process_fn
-    n_workers_cache_writer: int = 4 # batch-writes to cache_collection
+    n_workers_resolver: int = 4 # async workers fetch from pic_collection and cache_collection
+    n_threads_consumer: int = 1 # threads execute process_fn ([ONLY REMOTE]: threads also pickle)
+    n_workers_consumer: int = 4 # async workers distribute processed docs ([ONLY REMOTE]: shove the pickled docs into a multiprocessing Pipe)
+    n_workers_cache_writer: int = 4 # async workers batch-write to cache_collection
     n_threads_client: int = 1 # [ONLY REMOTE] threads read out TCP connection
 
     ### limits on memory usage (0 means unlimited) ###
-    loading_queue_size: int = 1000 # in documents, from doc_collection (1 doc. per exp. shot)
-    processing_queue_size: int = 1000 # in documents, from pic_collection or cache_collection (1 doc. per exp. shot)
-    cache_queue_size: int = 1000 # in documents, to cache_collection (1 doc. per exp. shot)
-    stream_queue_size: int = 1000 # [ONLY REMOTE] in documents, final results (1 doc. per exp. shot)
+    loading_queue_size: int = 100 # in documents, from doc_collection (1 doc. per exp. shot)
+    processing_queue_size: int = 100 # in documents, from pic_collection or cache_collection (1 doc. per exp. shot)
+    cache_queue_size: int = 100 # in documents, to cache_collection (1 doc. per exp. shot)
+    stream_queue_size: int = 100 # [ONLY REMOTE] in documents, final results (1 doc. per exp. shot)
     transfer_buffer_size: int = 1 * 1024**2 # [ONLY REMOTE] in Bytes, streamed to client via TCP connection
 
     ### cache writer batching ###
