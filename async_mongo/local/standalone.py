@@ -5,35 +5,34 @@ import functools
 import pymongo
 from tqdm.auto import tqdm
 
+from ..options import LoadingOptions
 from .link_resolver import get_link_resolver, normalize_link_resolver
-from ..options import Options
+from ..extract_fns import EXTRACT_FN_FACTORIES
 from ..process_fns import get_process_fn
 from ..cache import generate_cache_docs
 
 
 async def find_process_return(
     mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient,
-    opt: Options,
+    opt: LoadingOptions,
     extract_fn_kwargs: dict,
     find_kwargs: dict,
-    _link_resolver: typing.Literal["dummy"] | typing.Callable | type | None = None, # overrides `get_link_resolver(...)`
-    process_fn: typing.Callable | None = None, # overrides `get_process_fn(...)`
-    extract_fn: typing.Callable | None = None, # overrides `extract_fn_factory(**extract_fn_kwargs)`
 ) -> list[dict]:
 
     r"""Runs the local pipeline against an already-connected `mongo` client.
     Use `load_local` if you want the mongo client to be opened for you."""
 
-    extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
+    opt.resolve_runtime(extract_fn_kwargs)
     
-    if _link_resolver is None:
+    link_resolver = normalize_link_resolver(opt.link_resolver)
+    if link_resolver is None:
         link_resolver = get_link_resolver(opt=opt)
-    else:
-        link_resolver = normalize_link_resolver(_link_resolver)
     
+    extract_fn = opt.extract_fn
     if extract_fn is None:
-        extract_fn = extract_fn_factory(**extract_fn_kwargs)
+        extract_fn = EXTRACT_FN_FACTORIES[opt.extract_fn_factory](**extract_fn_kwargs)
     
+    process_fn = opt.process_fn
     if process_fn is None:
         process_fn = get_process_fn(extract_fn=extract_fn, opt=opt)
 
@@ -159,13 +158,10 @@ async def find_process_return(
 
 
 async def load_local(
-    opt: Options,
+    opt: LoadingOptions,
     extract_fn_kwargs: dict,
     find_kwargs: dict,
     mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient = None,
-    _link_resolver: typing.Literal["dummy"] | typing.Callable | type | None = None, # overrides `get_link_resolver(...)`
-    process_fn: typing.Callable | None = None, # overrides `get_process_fn(...)`
-    extract_fn: typing.Callable | None = None, # overrides `extract_fn_factory(**extract_fn_kwargs)`
 ) -> list[dict]:
 
     if mongo is None:
@@ -175,9 +171,6 @@ async def load_local(
                 opt = opt,
                 extract_fn_kwargs = extract_fn_kwargs,
                 find_kwargs = find_kwargs,
-                _link_resolver = _link_resolver,
-                process_fn = process_fn,
-                extract_fn = extract_fn,
             )
     else:
         return await find_process_return(
@@ -185,7 +178,4 @@ async def load_local(
             opt = opt,
             extract_fn_kwargs = extract_fn_kwargs,
             find_kwargs = find_kwargs,
-            _link_resolver = _link_resolver,
-            process_fn = process_fn,
-            extract_fn = extract_fn,
         )

@@ -5,7 +5,7 @@ import signal
 
 from .parent import ProcessingService
 from .logging import setup_logging, install_asyncio_exception_handler
-from .defaults import DEFAULT_RPC_BIND, DEFAULT_RPC_PORT, DEFAULT_LOG_PATH
+from ..options import DEFAULT_RPC_BIND, DEFAULT_RPC_PORT, DEFAULT_LOG_PATH
 
 
 def serve(

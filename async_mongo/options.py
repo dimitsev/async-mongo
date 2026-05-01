@@ -3,7 +3,6 @@ import os
 import pathlib
 import typing
 
-from .extract_fns import EXTRACT_FN_FACTORIES
 from .hashing import compute_extract_hash
 
 
@@ -23,7 +22,7 @@ DEFAULT_RPC_PORT = 5555
 DEFAULT_LOG_PATH = pathlib.Path(__file__).resolve().parents[2] / "docker" / "logs" / "server.log"
 
 
-def get_overrides() -> dict:
+def env_overrides() -> dict:
     overrides = {}
 
     if (env_host := os.environ.get("ASYNC_MONGO_HOST")):
@@ -37,35 +36,14 @@ def get_overrides() -> dict:
 @dataclass
 class LoadingOptions:
 
-    r"""Central options object for all loading functions.
-    Instantiate, then access/update values:
-
-    opts = Options.m1(
-        tweezer_pic_camera = "bottom",
-        toss_keys = ["^config\."],
-    )
-    opts.n_threads_consumer = 7
-
-    The bad news: Jupyter's autoreload-magic does not apply
-    to this class definition (for some reason?). If you want to
-    change this definition, you have to restart your jupyter kernel."""
-
-
-    ####################
-    ### LAB DEFAULTS ###
-    ####################
-
     @classmethod
     def m1(cls, **kwargs):
         defaults = dict(
             mongo_host = DEFAULT_HOST_M1,
             mongo_port = 27017,
             database = "m1_experiment_v2",
-            doc_collection = "experiment_data",
-            pic_collection = "pictures",
-            cache_collection = "extract_cache",
         )
-        return cls(**(defaults|get_overrides()|kwargs))
+        return cls(**(defaults|env_overrides()|kwargs))
 
     @classmethod
     def cryo(cls, **kwargs):
@@ -73,24 +51,16 @@ class LoadingOptions:
             mongo_host = "10.0.0.10",
             mongo_port = 28017,
             database = "m1p5_cryo_experiment",
-            doc_collection = "experiment_data",
-            pic_collection = "pictures",
-            cache_collection = "extract_cache",
         )
-        return cls(**(defaults_cryo|get_overrides()|kwargs))
-
-
-    #######################
-    ### GLOBAL DEFAULTS ###
-    #######################
+        return cls(**(defaults_cryo|env_overrides()|kwargs))
 
     ### Mongo ###
     mongo_host: str
     mongo_port: int
     database: str
-    doc_collection: str
-    pic_collection: str
-    cache_collection: str
+    doc_collection: str = "experiment_data"
+    pic_collection: str = "pictures"
+    cache_collection: str = "extract_cache"
 
     ### `get_link_resolver` arguments (ignored if `link_resolver` is provided) ###
     tweezer_pic_camera: typing.Literal["all", "bottom", "top"] = "all" # **only** this camera's pictures are kept
@@ -98,15 +68,19 @@ class LoadingOptions:
     tweezer_pic_include: dict[str, list[int]] = field(default_factory=lambda: {"bottom": [], "top": []}) # **only** these pictures leave the Mongo server
     # You can give numbers that don't exist in the database; they have no effect.
 
+    ### `extract_fn` generator ###
+    extract_fn_factory: typing.Literal["dummy", "mot", "tweezers"] = "tweezers"
+
     ### `get_process_fn` arguments (ignored if `process_fn` is provided) ###
     keep_pictures: bool = False # if True, keeps the matched picture in the doc (renamed without the "pictures." prefix); disables caching
     toss_keys: list[str] = field(default_factory=lambda: []) # these keys are deleted; accepts regex
     keep_keys: list[str] = field(default_factory=lambda: []) # **only** these keys are kept; accepts regex
     record_processing_time: bool = False # adds dict key with `process_fn`-duration of each document in seconds
-
-    ### `extract_fn` arguments ###
-    extract_fn_factory: typing.Literal["dummy", "mot", "tweezers"] = "tweezers"
-
+    
+    ### user overrides [ONLY LOCAL] ###
+    link_resolver: typing.Literal["dummy"] | typing.Callable | type | None = None # overrides `get_link_resolver(...)`
+    extract_fn: typing.Callable | None = None # overrides `extract_fn_factory(**extract_fn_kwargs)`
+    process_fn: typing.Callable | None = None # overrides `get_process_fn(...)` and `extract_fn`
 
     ###########################
     ### RUN-TIME ATTRIBUTES ###
@@ -117,12 +91,11 @@ class LoadingOptions:
     helpers (`get_link_resolver`, `generate_cache_docs`, ...) can read them
     off the single opt object without re-deriving them."""
 
-    use_cache: bool = None
     extract_hash: str = None
-    cache_lookup_latest: bool = None # ignore `extract_hash` and load most recent cache doc per `picture_key`; cache writes are disabled
     extract_hash_0: str = None # very first extract hash retrieved in case of `cache_lookup_latest`
+    use_cache: bool = None
+    cache_lookup_latest: bool = None # ignore `extract_hash` and load most recent cache doc per `picture_key`; cache writes are disabled
     do_cache_writes: bool = None
-
 
     ###############
     ### METHODS ###
@@ -139,20 +112,14 @@ class LoadingOptions:
         self.cache_lookup_latest = self.use_cache and "rois" not in extract_fn_kwargs
         self.do_cache_writes = self.use_cache and not self.cache_lookup_latest
 
-        if callable(self.extract_fn_factory):
-            extract_fn_factory = self.extract_fn_factory
-        elif self.cache_lookup_latest:
-            extract_fn_factory = EXTRACT_FN_FACTORIES["cache_lookup_latest"]
-        else:
-            extract_fn_factory = EXTRACT_FN_FACTORIES[self.extract_fn_factory]
+        if self.cache_lookup_latest:
+            self.extract_fn_factory = "cache_lookup_latest"
 
         if self.use_cache and not self.cache_lookup_latest:
             self.extract_hash = compute_extract_hash(
                 extract_fn_factory = extract_fn_factory,
                 extract_fn_kwargs = extract_fn_kwargs,
             )
-
-        return extract_fn_factory
 
 
 @dataclass
@@ -189,14 +156,14 @@ class ClientOptions:
         defaults = dict(
             rpc_host = DEFAULT_HOST_M1,
         )
-        return cls(**(defaults|get_overrides()|kwargs))
+        return cls(**(defaults|kwargs))
 
     @classmethod
     def cryo(cls, **kwargs):
         defaults = dict(
             rpc_host = DEFAULT_HOST_CRYO,
         )
-        return cls(**(defaults|get_overrides()|kwargs))
+        return cls(**(defaults|kwargs))
 
     ### sipyco RPC server ###
     rpc_host: str
