@@ -19,7 +19,6 @@ RUN pip install --no-cache-dir --upgrade pip
 RUN pip install --no-cache-dir \
         "numba>=0.65" \
         numpy \
-        psutil \
         pymongo \
         scikit-image \
         setuptools \

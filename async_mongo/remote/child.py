@@ -16,15 +16,16 @@ from ..process_fns import get_process_fn
 from ..cache import generate_cache_docs
 
 
-async def find_and_process(
+async def find_process(
     progress_array: ctypes.Array[ctypes.c_long], # dynamically generated `multiprocessing.sharedctypes.c_long_Array_5`, int64: https://docs.python.org/3/library/array.html#module-array
-    opt: Options,
+    local_opt: LocalOptions,
+    remote_opt: RemoteOptions,
     extract_fn_kwargs: dict,
     find_kwargs: dict,
 ):
     extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
     
-    async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.mongo_host, opt.mongo_port) as mongo:
+    async with pymongo.asynchronous.mongo_client.AsyncMongoClient(remote_opt.mongo_host, local_opt.mongo_port) as mongo:
 
         link_resolver = get_link_resolver(opt)
 
@@ -147,7 +148,7 @@ def _child(
     limited to: the pipe (`send_conn`, framed pickled docs), the shared
     progress array, and a one-shot error queue."""
     try:
-        asyncio.run(find_and_process(
+        asyncio.run(find_process(
             progress_array = progress_array,
             opt = Options(**opts),
             extract_fn_kwargs = extract_fn_kwargs,

@@ -96,6 +96,9 @@ class ProcessingService:
 
         if opt.keep_pictures:
             raise ValueError(f"`load_remote()` does not support `opt.keep_pictures=True`. Use `load_local()`.")
+        
+        if "rois" not in extract_fn_kwargs:
+            raise ValueError(f"`load_remote()` cannot run without `extract_fn_kwargs[\"rois\"]`. Use `load_local()`.")
 
         opt.resolve_runtime(extract_fn_kwargs) # populate `do_cache_writes` etc; child re-resolves for itself
 

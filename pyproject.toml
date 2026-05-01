@@ -2,7 +2,7 @@
 where = ["."]
 
 [project.scripts]
-async-mongo-serve = "async_mongo.remote.server:_cli"
+async-mongo-serve = "async_mongo.remote.rpc_server:_cli"
 
 [build-system]
 requires = ["setuptools"]
@@ -15,7 +15,6 @@ description = "async_mongo"
 dependencies = [
   "numba",
   "numpy",
-  "psutil",
   "pymongo",
   "scikit-image",
   "setuptools",
