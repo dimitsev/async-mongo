@@ -4,53 +4,55 @@ import dataclasses
 
 from tqdm.auto import tqdm
 
-from .options import ServerOptions, ClientOptions
+from .options import LoadingOptions, PipelineOptions, ClientOptions
 from ..errors import RemoteException
 
 
-def enforce_server_rules():
-
+def enforce_server_rules(
+    find_kwargs: dict,
+    extract_fn_kwargs: dict,
+    opt_load: LoadingOptions, # on server!
+):
     find_kwargs["projection"] = {"_id": False, "pictures": True, "picture_keys": True}
+    
+    if "rois" not in extract_fn_kwargs:
+        raise ValueError("`load_remote()` cannot run without `extract_fn_kwargs[\"rois\"]`. Use `load_local()`.")
 
-    opt = Options(**opts)
+    if opt_load.link_resolver is not None:
+        raise ValueError("`load_remote()` cannot serialize `opt_load.link_resolver` over RPC. Use `load_local()`.")
+
+    if opt_load.process_fn is not None:
+        raise ValueError("`load_remote()` cannot serialize `opt_load.process_fn` over RPC. Use `load_local()`.")
+
+    if opt_load.extract_fn is not None:
+        raise ValueError("`load_remote()` cannot serialize `opt_load.extract_fn` over RPC. Use `load_local()`.")
 
     allowed_extract_fns = ["tweezers"]
 
-    if opt.extract_fn_factory not in allowed_extract_fns:
-        raise ValueError(f"`load_remote()` supports only `opt.extract_fn_factory in {allowed_extract_fns}`. Use `load_local()`.")
+    if opt_load.extract_fn_factory not in allowed_extract_fns:
+        raise ValueError(f"`load_remote()` supports only `opt_load.extract_fn_factory in {allowed_extract_fns}`. Use `load_local()`.")
 
-    if opt.keep_pictures:
-        raise ValueError(f"`load_remote()` does not support `opt.keep_pictures=True`. Use `load_local()`.")
-    
-    if "rois" not in extract_fn_kwargs:
-        raise ValueError(f"`load_remote()` cannot run without `extract_fn_kwargs[\"rois\"]`. Use `load_local()`.")
-
+    if opt_load.keep_pictures:
+        raise ValueError(f"`load_remote()` does not support `opt_load.keep_pictures=True`. Use `load_local()`.")
 
     return find_kwargs
 
 
 class MongoStreamerClient:
 
-    def __init__(
-        self,
-        opt_local: LocalOptions,
-        opt_server: ServerOptions,
-        opt_client: ClientOptions,
-    ):
-        if opt.link_resolver is not None or opt.process_fn is not None:
-            raise ValueError(
-                "`opt.link_resolver` and `opt.process_fn` are local-only "
-                "(they cannot be serialized over RPC). Unset them or use "
-                "`load_local` instead."
-            )
-        self.opt = opt
+    def __init__(self, opt_client: ClientOptions):
+        self.opt_client = opt_client
 
-        from sipyco.pc_rpc import AsyncioClient as RPCClient
-        self.rpc_client = RPCClient()
+        from sipyco.pc_rpc import AsyncioClient
+
+        self.rpc_client = AsyncioClient()
 
 
     async def __aenter__(self):
-        await self.rpc_client.connect_rpc(self.opt.rpc_host, self.opt.rpc_port, "processing")
+        await self.rpc_client.connect_rpc(
+            host = self.opt_client.rpc_host,
+            port = self.opt_client.rpc_port,
+        )
         return self
 
 
@@ -60,19 +62,26 @@ class MongoStreamerClient:
 
     async def run(
         self,
-        extract_fn_kwargs: dict,
         find_kwargs: dict,
+        extract_fn_kwargs: dict,
+        opt_load: LoadingOptions, # on server!
+        opt_pipe: PipelineOptions | None, # on server!
     ) -> list[dict]:
-        
-        opt = self.opt
 
-        run_config = await self.rpc_client.start(
-            opts = dataclasses.asdict(opt),
-            extract_fn_kwargs = extract_fn_kwargs,
+        opt_client = self.opt_client
+
+        find_kwargs = enforce_server_rules(
             find_kwargs = find_kwargs,
+            extract_fn_kwargs = extract_fn_kwargs,
+            opt_load = opt_load,
         )
-        run_id = run_config["run_id"]
-        bar_descriptions = run_config["bar_descriptions"]
+
+        run_id = await self.rpc_client.start(
+            find_kwargs = find_kwargs,
+            extract_fn_kwargs = extract_fn_kwargs,
+            opts_load = dataclasses.asdict(opt_load),
+            opts_pipe = None if opt_pipe is None else dataclasses.asdict(opt_pipe),
+        )
 
         # wait for n_docs to be known
         while True:
@@ -86,50 +95,59 @@ class MongoStreamerClient:
                 total = progress["n_docs"],
                 desc = desc,
                 position = pos,
-                leave = opt.leave_bars,
+                leave = opt_disp.leave_bars,
                 disable = not enable,
-                # unit = " experimental shots",
             )
+        
+        bar_descriptions = {
+            "exp. shots (network)": opt_disp.show_producer_progress,
+            "pictures (network)": opt_disp.show_resolver_progress,
+            "processing (CPU)": opt_disp.show_consumer_progress,
+            "cache writing (network)": opt_disp.show_cache_writer_progress,
+        }
 
         with contextlib.ExitStack() as stack:
 
+            prefix = f"[{opt_client.rpc_host}:{opt_client.rpc_port}] "
+            
             server_bars = {
-                worker_name: stack.enter_context(tqdm_bar(f"[{opt.rpc_host}:{opt.rpc_port}] {desc}", i, enabled))
-                for i, (worker_name, (desc, enabled)) in enumerate(bar_descriptions.items())
+                i: stack.enter_context(tqdm_bar(prefix+desc, i, enabled))
+                for i, (desc, enabled) in enumerate(bar_descriptions.items())
             }
 
             async def poll_and_update() -> dict:
                 progress = await self.rpc_client.get_progress(run_id)
-                for worker_name, bar in server_bars.items():
-                    bar.update(progress[worker_name] - bar.n)
+                for worker_idx, bar in server_bars.items():
+                    bar.update(progress["n_done"][worker_idx] - bar.n)
                 return progress
             
-            while not receiver_done.is_set():
+            while not progress["done"]:
                 progress = await poll_and_update()
                 if progress["error"] is not None:
                     raise RemoteException(progress["error"])
-                try:
-                    await asyncio.wait_for(receiver_done.wait(), timeout=opt.progress_interval)
-                except asyncio.TimeoutError:
-                    pass
+                await asyncio.sleep(opt_client.progress_interval)
             
             await poll_and_update()
 
 
-async def load_remote(
-    opt: Options,
-    extract_fn_kwargs: dict,
+async def process_remote(
     find_kwargs: dict,
+    extract_fn_kwargs: dict,
+    opt_load: LoadingOptions, # on server!
+    opt_client: ClientOptions,
+    opt_pipe: PipelineOptions | None = None, # on server!
     forbid_remote_mongo: bool = True,
 ) -> list[dict]:
     
-    r"""server.py must be running on NAS!"""
+    r"""`rpc_server.py` must be running on NAS."""
 
-    if forbid_remote_mongo and opt.mongo_host != "localhost":
+    if forbid_remote_mongo and opt_load.mongo_host != "localhost":
         raise ValueError("If the RPC server is not running on the same machine as mongo, just use `load_local()`.")
 
-    async with MongoStreamerClient(opt=opt) as client:
+    async with MongoStreamerClient(opt_client=opt_client) as client:
         return await client.run(
-            extract_fn_kwargs = extract_fn_kwargs,
             find_kwargs = find_kwargs,
+            extract_fn_kwargs = extract_fn_kwargs,
+            opt_load = opt_load,
+            opt_pipe = opt_pipe,
         )

@@ -8,7 +8,7 @@ import pymongo
 # import gridfs
 # import bson
 
-from .options import Options
+from .options import LoadingOptions
 from .extract_fns.tweezers import tweezer_pic_match
 from .cache import link_resolver_apply_cache
 
@@ -53,35 +53,35 @@ def normalize_link_resolver(
         return factory
 
 
-def get_link_resolver(opt: Options) -> type:
+def get_link_resolver(opt_load: LoadingOptions) -> type:
     r"""Reads `tweezer_pic_camera`, `tweezer_pic_exclude`, `tweezer_pic_include`,
-    `use_cache`, `cache_lookup_latest` and `extract_hash` off `opt`.
+    `use_cache`, `cache_lookup_latest` and `extract_hash` off `opt_load`.
 
     When `cache_lookup_latest` is True, `apply_cache` ignores `extract_hash`
     and instead returns the latest-by-`date` cache entry per `picture_key`.
     In that mode, missing entries raise `KeyError` (no `extract_fn` fallback)
     and the latest `date` is attached to the doc as `_extraction_date`."""
 
-    tweezer_pic_camera = {cam: (opt.tweezer_pic_camera in ["all", cam]) for cam in ["bottom", "top"]}
-    tweezer_pic_excl_filtering = any(len(l) > 0 for l in opt.tweezer_pic_exclude.values())
-    tweezer_pic_incl_filtering = any(len(l) > 0 for l in opt.tweezer_pic_include.values())
+    tweezer_pic_camera = {cam: (opt_load.tweezer_pic_camera in ["all", cam]) for cam in ["bottom", "top"]}
+    tweezer_pic_excl_filtering = any(len(l) > 0 for l in opt_load.tweezer_pic_exclude.values())
+    tweezer_pic_incl_filtering = any(len(l) > 0 for l in opt_load.tweezer_pic_include.values())
 
     class LinkResolver:
 
         def __init__(
             self,
             mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient, # is handled externally; no need to close
-            opt,
+            opt_load,
         ):
             # instantiate mongo objects here; no need to clean them up
-            self.pictures_coll = mongo[opt.database][opt.pic_collection]
-            self.cache_coll = mongo[opt.database][opt.cache_collection]
-            # self.agridfs = gridfs.AsyncGridFS(mongo[opt.database])
+            self.pictures_coll = mongo[opt_load.database][opt_load.pic_collection]
+            self.cache_coll = mongo[opt_load.database][opt_load.cache_collection]
+            # self.agridfs = gridfs.AsyncGridFS(mongo[opt_load.database])
 
             self.apply_cache = functools.partial(
                 link_resolver_apply_cache,
                 cache_coll = self.cache_coll,
-                opt = opt,
+                opt_load = opt_load,
             )
         
         
@@ -98,7 +98,7 @@ def get_link_resolver(opt: Options) -> type:
 
             tweezer_pic_keys, other_pic_keys = self.filter_picture_keys(doc["picture_keys"])
 
-            if opt.use_cache and len(tweezer_pic_keys) > 0:
+            if opt_load.use_cache and len(tweezer_pic_keys) > 0:
                 doc, cache_misses = await self.apply_cache(doc=doc, tweezer_pic_keys=tweezer_pic_keys)
                 fetch_keys = cache_misses + other_pic_keys
             else:
@@ -142,10 +142,10 @@ def get_link_resolver(opt: Options) -> type:
                 if (m := tweezer_pic_match(k)):
                     idx, cam = m.group("index", "camera")
                     if tweezer_pic_excl_filtering:
-                        if int(idx) in opt.tweezer_pic_exclude[cam]:
+                        if int(idx) in opt_load.tweezer_pic_exclude[cam]:
                             continue
                     if tweezer_pic_incl_filtering:
-                        if int(idx) not in opt.tweezer_pic_include[cam]:
+                        if int(idx) not in opt_load.tweezer_pic_include[cam]:
                             continue
                     if tweezer_pic_camera[cam]:
                         tweezer_pic_keys.append(k)

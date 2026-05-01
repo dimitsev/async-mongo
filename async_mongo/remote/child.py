@@ -77,7 +77,7 @@ async def find_process(
 
         loop = asyncio.get_running_loop()
         if opt.do_cache_writes:
-            make_cache_docs = functools.partial(generate_cache_docs, opt)
+            make_cache_docs = functools.partial(generate_cache_docs, opt.extract_hash)
 
         async def consumer():
 

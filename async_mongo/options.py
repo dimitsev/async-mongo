@@ -83,13 +83,8 @@ class LoadingOptions:
     process_fn: typing.Callable | None = None # overrides `get_process_fn(...)` and `extract_fn`
 
     ###########################
-    ### RUN-TIME ATTRIBUTES ###
+    ### RUN-TIME ATTRIBUTES ### (populated once during the pipeline)
     ###########################
-
-    r"""These are populated once during the pipeline (from other fields
-    and from `extract_fn_kwargs`). They are part of `opt` so that shared
-    helpers (`get_link_resolver`, `generate_cache_docs`, ...) can read them
-    off the single opt object without re-deriving them."""
 
     extract_hash: str = None
     extract_hash_0: str = None # very first extract hash retrieved in case of `cache_lookup_latest`
@@ -140,6 +135,10 @@ class PipelineOptions:
     ### cache writer batching ###
     cache_writer_batch_size: int = 100 # in pictures, triggers a mongo `insert_many` when reached
 
+
+@dataclass
+class DisplayOptions:
+
     ### tqdm progress bars ###
     show_producer_progress: bool = True
     show_resolver_progress: bool = True
@@ -171,4 +170,3 @@ class ClientOptions:
 
     ### tqdm progress bars ###
     progress_interval: float = 0.5 # in seconds, how often client queries server for progress
-    leave_bars: bool = True # keep bars around after loading completes

@@ -3,18 +3,18 @@ import datetime
 import pymongo
 
 from .encoding import mongo_encode_sync, mongo_decode_sync
-from .options import Options
+from .options import LoadingOptions
 from .errors import CacheError
 
 
 async def link_resolver_apply_cache(
     cache_coll: pymongo.asynchronous.collection.AsyncCollection,
-    opt: Options,
+    opt_load: LoadingOptions,
     doc: dict, # raw document from exp. shot collection
     tweezer_pic_keys: list[str], # to be looked up in cache
 ) -> tuple[dict, list[str]]:
 
-    if opt.cache_lookup_latest: # ignore "extract_hash", just get newest cache doc per pic
+    if opt_load.cache_lookup_latest: # ignore "extract_hash", just get newest cache doc per pic
 
         cache_docs = await (await cache_coll.aggregate([
             {"$match": {
@@ -33,11 +33,11 @@ async def link_resolver_apply_cache(
         if len(cache_docs) != len(tweezer_pic_keys):
             raise CacheError("Cache entries missing, you need to pass `extract_fn_kwargs[\"rois\"]`.")
 
-        if opt.extract_hash_0 is None:
-            opt.extract_hash_0 = cache_docs[0]["extract_hash"]
+        if opt_load.extract_hash_0 is None:
+            opt_load.extract_hash_0 = cache_docs[0]["extract_hash"]
 
         for c_doc in cache_docs:
-            if c_doc["extract_hash"] != opt.extract_hash_0:
+            if c_doc["extract_hash"] != opt_load.extract_hash_0:
                 raise CacheError("Cache entries have inhomogeneous \"extract_hash\", you need to pass `extract_fn_kwargs[\"rois\"]`.")
             doc |= mongo_decode_sync(c_doc["extracted"])
 
@@ -49,7 +49,7 @@ async def link_resolver_apply_cache(
             filter = {
                 "pictures_id": doc["pictures"],
                 "picture_key": {"$in": tweezer_pic_keys},
-                "extract_hash": opt.extract_hash,
+                "extract_hash": opt_load.extract_hash,
             },
             projection = {"_id": False, "picture_key": True, "extracted": True},
         ) as cursor:
@@ -69,7 +69,7 @@ async def link_resolver_apply_cache(
         return doc, cache_misses
 
 
-def generate_cache_docs(opt: Options, extracted: dict) -> list[dict]:
+def generate_cache_docs(extract_hash: str, extracted: dict) -> list[dict]:
 
     pictures_id = extracted.pop("pictures_id")
     t = datetime.datetime.now(datetime.timezone.utc)
@@ -77,7 +77,7 @@ def generate_cache_docs(opt: Options, extracted: dict) -> list[dict]:
     return [{
         "pictures_id": pictures_id,
         "picture_key": pic_key.removeprefix("pictures."),
-        "extract_hash": opt.extract_hash,
+        "extract_hash": extract_hash,
         "date": t,
         "extracted": mongo_encode_sync(extr),
     } for pic_key, extr in extracted.items()]

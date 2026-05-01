@@ -69,7 +69,7 @@ class ProcessingService:
         opts: dict,
         extract_fn_kwargs: dict,
         find_kwargs: dict,
-    ) -> dict:
+    ) -> str:
 
         overridden = {}
         for k in _SERVER_OWNED_KEYS:
@@ -88,17 +88,6 @@ class ProcessingService:
             opts[k] = getattr(self._server_opt, k)
 
         opt = Options(**opts)
-
-        allowed_extract_fns = ["tweezers"]
-
-        if opt.extract_fn_factory not in allowed_extract_fns:
-            raise ValueError(f"`load_remote()` supports only `opt.extract_fn_factory in {allowed_extract_fns}`. Use `load_local()`.")
-
-        if opt.keep_pictures:
-            raise ValueError(f"`load_remote()` does not support `opt.keep_pictures=True`. Use `load_local()`.")
-        
-        if "rois" not in extract_fn_kwargs:
-            raise ValueError(f"`load_remote()` cannot run without `extract_fn_kwargs[\"rois\"]`. Use `load_local()`.")
 
         opt.resolve_runtime(extract_fn_kwargs) # populate `do_cache_writes` etc; child re-resolves for itself
 
@@ -134,18 +123,7 @@ class ProcessingService:
 
         self._loop.create_task(self._aborter(run))
 
-        bar_descriptions = {
-            "producer": ("exp. shots (network)", opt.show_producer_progress),
-            "resolver": ("pictures (network)", opt.show_resolver_progress),
-            "consumer": ("processing (CPU)", opt.show_consumer_progress),
-        }
-        if opt.do_cache_writes:
-            bar_descriptions["cache_writer"] = ("cache writing (network)", opt.show_cache_writer_progress)
-
-        return {
-            "run_id": run.run_id,
-            "bar_descriptions": bar_descriptions,
-        }
+        return run.run_id
 
 
     def get_progress(self, run_id: str) -> dict:
@@ -162,10 +140,8 @@ class ProcessingService:
         
         return {
             "n_docs": run.progress_array[0],
-            "producer": run.progress_array[1],
-            "resolver": run.progress_array[2],
-            "consumer": run.progress_array[3],
-            "cache_writer": run.progress_array[4],
+            "n_done": list(run.progress_array[1:5]),
+            "done": FIXME,
             "error": run.cached_error,
         }
 
