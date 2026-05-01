@@ -7,7 +7,6 @@ import multiprocessing.queues
 import pickle
 import struct
 import traceback
-import typing
 
 import pymongo
 
@@ -17,18 +16,14 @@ from ..process_fns import get_process_fn
 from ..cache import generate_cache_docs
 
 
-FRAME_HEADER_FORMAT = "!II" # uint32, uint32 (8 bytes)
-FRAME_HEADER = struct.Struct(FRAME_HEADER_FORMAT)
-
-
-async def _find_and_process(
-    send_conn: multiprocessing.connection.Connection,
+async def find_and_process(
     progress_array: ctypes.Array[ctypes.c_long], # dynamically generated `multiprocessing.sharedctypes.c_long_Array_5`, int64: https://docs.python.org/3/library/array.html#module-array
     opt: Options,
     extract_fn_kwargs: dict,
     find_kwargs: dict,
-    extract_fn_factory: typing.Callable,
 ):
+    extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
+    
     async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt.mongo_host, opt.mongo_port) as mongo:
 
         link_resolver = get_link_resolver(opt)
@@ -43,8 +38,7 @@ async def _find_and_process(
             cache_coll = mongo[opt.database][opt.cache_collection]
 
         count_kwargs = {k: v for k, v in find_kwargs.items() if k in ["skip", "limit", "collation", "hint"]}
-        n_docs = await doc_coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
-        progress_array[0] = n_docs
+        progress_array[0] = await doc_coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
 
         loading_queue = asyncio.Queue(maxsize=opt.loading_queue_size)
         processing_queue = asyncio.Queue(maxsize=opt.processing_queue_size)
@@ -86,10 +80,6 @@ async def _find_and_process(
 
         async def consumer():
 
-            def process_and_pickle(doc: dict) -> tuple[bytes, dict]:
-                doc_processed, extracted = process_fn(doc)
-                return pickle.dumps(doc_processed), extracted
-
             with ThreadPoolExecutor(max_workers=opt.n_threads_consumer, thread_name_prefix="child-process") as process_executor:
                 with ThreadPoolExecutor(max_workers=1, thread_name_prefix="child-pipe-send") as send_executor:
 
@@ -98,12 +88,7 @@ async def _find_and_process(
                             idx, doc = await processing_queue.get()
                             if doc is None:
                                 break
-                            doc_pickled, extracted = await loop.run_in_executor(process_executor, process_and_pickle, doc)
-                            frame = bytearray()
-                            frame.extend(FRAME_HEADER.pack(idx, len(doc_pickled)))
-                            frame.extend(doc_pickled)
-                            # serialise pipe writes through one thread; send_bytes blocks on a full pipe
-                            await loop.run_in_executor(send_executor, send_conn.send_bytes, frame)
+                            doc_processed, extracted = await loop.run_in_executor(process_executor, process_fn, doc)
                             progress_array[3] += 1
                             if opt.do_cache_writes:
                                 c_docs = make_cache_docs(extracted)
@@ -150,7 +135,6 @@ async def _find_and_process(
 
 
 def _child(
-    send_conn: multiprocessing.connection.Connection,
     progress_array: ctypes.Array[ctypes.c_long], # dynamically generated `multiprocessing.sharedctypes.c_long_Array_5`, int64: https://docs.python.org/3/library/array.html#module-array
     error_queue: multiprocessing.queues.Queue,
     opts: dict,
@@ -163,15 +147,11 @@ def _child(
     limited to: the pipe (`send_conn`, framed pickled docs), the shared
     progress array, and a one-shot error queue."""
     try:
-        opt = Options(**opts)
-        extract_fn_factory = opt.resolve_runtime(extract_fn_kwargs)
-        asyncio.run(_find_and_process(
-            send_conn = send_conn,
+        asyncio.run(find_and_process(
             progress_array = progress_array,
-            opt = opt,
+            opt = Options(**opts),
             extract_fn_kwargs = extract_fn_kwargs,
             find_kwargs = find_kwargs,
-            extract_fn_factory = extract_fn_factory,
         ))
     except Exception as e:
         try:
@@ -182,10 +162,5 @@ def _child(
                 "attrs": {k: repr(v) for k, v in vars(e).items()},
                 "traceback": "".join(traceback.format_exception(e)),
             })
-        except Exception:
-            pass
-    finally:
-        try:
-            send_conn.close()
         except Exception:
             pass

@@ -10,7 +10,7 @@ import queue
 import time
 import uuid
 
-from .child import _child, FRAME_HEADER_FORMAT
+from .child import _child
 from ..options import Options
 
 
@@ -24,13 +24,9 @@ class Run:
     # dynamically generated `multiprocessing.sharedctypes.c_long_Array_5`, int64: https://docs.python.org/3/library/array.html#module-array
     progress_array: ctypes.Array[ctypes.c_long] # for child process
     error_queue: multiprocessing.queues.Queue # for child process
-    transfer_buffer_size: int # for `_streamer`
-    recv_conn: multiprocessing.connection.Connection # for `_streamer` and `_aborter`
     process: multiprocessing.context.SpawnProcess # for `_aborter`
 
     ### for `_aborter` ###
-    stream_claimed: bool = False
-    stream_task: asyncio.Task | None = None
     last_client_activity: float = field(default_factory=time.monotonic)
     cached_error: dict | None = None
 
@@ -103,7 +99,6 @@ class ProcessingService:
 
         opt.resolve_runtime(extract_fn_kwargs) # populate `do_cache_writes` etc; child re-resolves for itself
 
-        recv_conn, send_conn = self._mp_ctx.Pipe(duplex=False)
         # layout of `progress_array`: [producer, resolver, consumer, cache_writer, n_docs].
         # n_docs starts at -1 ("not yet computed") so we can distinguish from 0.
         progress_array = self._mp_ctx.Array("q", [-1, 0, 0, 0, 0], lock=False)
@@ -113,7 +108,6 @@ class ProcessingService:
             target = _child,
             name = f"async_mongo-child-{opt.mongo_host}",
             kwargs = dict(
-                send_conn = send_conn,
                 progress_array = progress_array,
                 error_queue = error_queue,
                 opts = opts,
@@ -123,14 +117,11 @@ class ProcessingService:
             daemon = True,
         )
         process.start()
-        send_conn.close() # if this handle stayed open, `recv_conn.recv_bytes()` would block forever during shutdown
 
         run = Run(
             run_id = new_run_id(self._runs), # for unique identification
             progress_array = progress_array, # for child process
             error_queue = error_queue, # for child process
-            transfer_buffer_size = opt.transfer_buffer_size, # for `_streamer`
-            recv_conn = recv_conn, # for `_streamer` and `_aborter`
             process = process, # for `_aborter`
         )
         self._runs[run.run_id] = run
@@ -151,7 +142,6 @@ class ProcessingService:
         return {
             "run_id": run.run_id,
             "bar_descriptions": bar_descriptions,
-            "frame_header_format": FRAME_HEADER_FORMAT,
         }
 
 
@@ -175,87 +165,6 @@ class ProcessingService:
             "cache_writer": run.progress_array[4],
             "error": run.cached_error,
         }
-
-
-    async def _streamer(
-        self,
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
-    ):
-        """Streams length-prefixed pickled docs to one client. Frames
-        come from the find-and-process subprocess via `run.recv_conn`,
-        get coalesced into batches of at least `opt.transfer_buffer_size`
-        bytes, and are written to the TCP stream. The client must send
-        its run_id (`N_BYTES_RUN_ID` ASCII bytes) first."""
-
-        run_id = None
-        run = None
-        try:
-            run_id = (await reader.readexactly(N_BYTES_RUN_ID)).decode("ascii")
-            run = self._runs.get(run_id)
-
-            if run is None:
-                log.warning("stream: unknown run_id=%r, dropping connection", run_id)
-                return
-            
-            if run.stream_claimed:
-                log.warning("stream: run_id=%s already has a client, dropping connection", run_id)
-                return
-            
-            run.stream_claimed = True
-            run.stream_task = asyncio.current_task()
-            log.info("stream: client attached, run_id=%s", run_id)
-
-            with ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"stream-recv-{run_id}") as recv_executor:
-                loop = asyncio.get_running_loop()
-                batch_queue = asyncio.Queue(maxsize=1)
-
-                async def filler():
-                    batch = bytearray()
-                    try:
-                        while True:
-                            try:
-                                frame = await loop.run_in_executor(recv_executor, run.recv_conn.recv_bytes)
-                            except (EOFError, OSError):
-                                break # child closed its end (natural finish or termination)
-                            
-                            batch.extend(frame)
-
-                            if len(batch) >= run.transfer_buffer_size:
-                                await batch_queue.put(memoryview(batch))
-                                batch = bytearray()
-                        
-                        if batch:
-                            await batch_queue.put(memoryview(batch))
-                    finally:
-                        await batch_queue.put(None)
-
-                async def sender():
-                    while True:
-                        data = await batch_queue.get()
-                        if data is None:
-                            break
-                        writer.write(data)
-                        await writer.drain()
-
-                async with asyncio.TaskGroup() as tg:
-                    tg.create_task(filler())
-                    tg.create_task(sender())
-                
-        except Exception:
-            log.exception("stream handler crashed (run_id=%r)", run_id)
-        finally:
-            writer.close()
-            try:
-                await writer.wait_closed() # wait for TCP connection to close (= all data reaches client)
-            except Exception:
-                log.exception("stream: error while closing writer (run_id=%r)", run_id)
-            if run is not None:
-                try:
-                    run.recv_conn.close()
-                except Exception:
-                    pass
-                log.info("stream: closed, run_id=%s", run_id)
 
 
     async def _aborter(self, run: Run):
@@ -291,10 +200,4 @@ class ProcessingService:
 
 
     def _cleanup_run(self, run_id: str):
-        run = self._runs.pop(run_id, None)
-        if run is None:
-            return
-        try:
-            run.recv_conn.close()
-        except Exception:
-            pass
+        self._runs.pop(run_id, None)
