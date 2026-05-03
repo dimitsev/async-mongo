@@ -108,7 +108,9 @@ class LoadingOptions:
         self.cache_lookup_latest = self.use_cache and "rois" not in extract_fn_kwargs
         self.do_cache_writes = self.use_cache and not self.cache_lookup_latest
 
-        if self.use_cache and not self.cache_lookup_latest:
+        if self.cache_lookup_latest:
+            self.extract_fn_factory = "cache_lookup_latest"
+        elif self.use_cache:
             self.extract_hash = compute_extract_hash(
                 extract_fn_factory = EXTRACT_FN_FACTORIES[self.extract_fn_factory],
                 extract_fn_kwargs = extract_fn_kwargs,
