@@ -2,10 +2,13 @@ FROM python:3.14-slim
 
 # git is needed by pip to fetch the sipyco git+https dependency.
 # build-essential is a safety net for any source-only wheels.
+# procps gives ps/pstree/top for inspecting the
+# rpc_server → forkserver-helper → child-N process tree.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
         build-essential \
         ca-certificates \
+        procps \
     && rm -rf /var/lib/apt/lists/*
 
 RUN pip install --no-cache-dir --upgrade pip

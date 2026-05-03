@@ -9,11 +9,22 @@ services:
     # 10.0.0.10 / 10.0.0.11 with no NAT hop.
     network_mode: host
 
+    # tini becomes PID 1; async-mongo-serve runs as PID 2. Required for
+    # multiprocessing's forkserver: the helper process and any in-flight
+    # children are orphaned if the rpc_server crashes mid-run, and need
+    # PID-1 reaping so zombies don't accumulate across --force-recreate.
+    init: true
+
     environment:
       # Persist numba's JIT cache so warmup happens once across
       # restarts. The path is inside the bind mount, so the cache
       # lives on the host at docker/numba-cache/ — gitignore it.
       NUMBA_CACHE_DIR: "/workspace/async-mongo/docker/numba-cache"
+      # Unbuffered stderr/stdout so the asyncio exception handler and
+      # any uncaught child-side prints appear in `docker logs` live.
+      PYTHONUNBUFFERED: "1"
+      # Don't scatter __pycache__/ into the bind-mounted repo on the host.
+      PYTHONDONTWRITEBYTECODE: "1"
 
     volumes:
       # Bind-mount the repo root (one level up from this compose.yml)
