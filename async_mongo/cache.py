@@ -76,7 +76,7 @@ async def link_resolver_apply_cache_server(
     tweezer_pic_keys: list[str], # to be looked up in cache
 ) -> list[str]:
 
-    async with self.cache_coll.find(
+    async with cache_coll.find(
         filter = {
             "pictures_id": pictures_id,
             "picture_key": {"$in": tweezer_pic_keys},
