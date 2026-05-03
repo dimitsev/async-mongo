@@ -20,7 +20,7 @@ DEFAULT_RPC_PORT = 5555
 # container this lands on the host via the bind mount in `compose.yaml`,
 # so logs survive `docker-compose up -d --force-recreate`. The parent
 # directory is auto-created by `setup_logging`.
-DEFAULT_LOG_PATH = pathlib.Path(__file__).resolve().parents[2] / "docker" / "logs" / "server.log"
+DEFAULT_LOG_PATH = pathlib.Path(__file__).resolve().parents[1] / "docker" / "logs" / "server.log"
 
 
 def env_overrides() -> dict:
