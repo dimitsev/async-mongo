@@ -2,7 +2,7 @@ import pymongo
 
 from .local.local import find_process_return
 from .remote.client import MongoStreamerClient
-from ..options import LoadingOptions, PipelineOptions, DisplayOptions
+from .options import LoadingOptions, PipelineOptions, DisplayOptions, ClientOptions
 
 
 async def load_local(

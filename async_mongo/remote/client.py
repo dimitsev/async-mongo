@@ -4,7 +4,7 @@ import dataclasses
 
 from tqdm.auto import tqdm
 
-from .options import LoadingOptions, PipelineOptions, ClientOptions
+from ..options import LoadingOptions, PipelineOptions, DisplayOptions, ClientOptions
 
 
 class RemoteException(Exception):

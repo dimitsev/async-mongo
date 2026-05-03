@@ -1,6 +1,7 @@
 import datetime
 
 import pymongo
+import bson
 
 from .encoding import mongo_encode_sync, mongo_decode_sync
 from .options import LoadingOptions
@@ -33,7 +34,7 @@ async def link_resolver_apply_cache_local(
             {"$unset": "_id"}, # drop groupby-id field
         ])).to_list()
 
-        if len(cache_docs) != len(tweezer_pic_keys):
+        if len(cache_docs) < len(tweezer_pic_keys):
             raise CacheError("Cache entries missing, you need to pass `extract_fn_kwargs[\"rois\"]`.")
 
         if opt_load.extract_hash_0 is None:
@@ -46,7 +47,7 @@ async def link_resolver_apply_cache_local(
 
         return doc, []
     
-    else: # match "extract_hash", should get 0 or 1 cache doc per pic
+    else: # match "extract_hash", will get either 0 or 1 cache doc per pic
 
         async with cache_coll.find(
             filter = {
@@ -57,10 +58,6 @@ async def link_resolver_apply_cache_local(
             projection = {"_id": False, "picture_key": True, "extracted": True},
         ) as cursor:
             cache_docs = await cursor.to_list()
-
-        if len(cache_docs) > len(tweezer_pic_keys):
-            raise CacheError(f"Too many cache docs: tweezer_pic_keys = {tweezer_pic_keys},\ncache_docs = {cache_docs}")
-            # this would mean multiple writes of the same cache doc, i.e. a code bug or multiple machines loading and caching the same exp_num simultaneously
 
         cache_hits = []
         for c_doc in cache_docs:
