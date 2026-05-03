@@ -27,7 +27,7 @@ def enforce_server_rules(
     extract_fn_kwargs: dict,
     opt_load: LoadingOptions,
 ):
-    find_kwargs["projection"] = {"_id": False, "pictures": True, "picture_keys": True}
+    _find_kwargs = find_kwargs | {"projection": {"_id": False, "pictures": True, "picture_keys": True}}
     
     if "rois" not in extract_fn_kwargs:
         raise ValueError("`load_remote()` cannot run without `extract_fn_kwargs[\"rois\"]`. Use `load_local()`.")
@@ -49,7 +49,7 @@ def enforce_server_rules(
     if opt_load.keep_pictures:
         raise ValueError(f"`load_remote()` does not support `opt_load.keep_pictures=True`. Use `load_local()`.")
 
-    return find_kwargs
+    return _find_kwargs
 
 
 class MongoStreamerClient:
@@ -85,14 +85,14 @@ class MongoStreamerClient:
 
         opt_client = self.opt_client
 
-        find_kwargs = enforce_server_rules(
+        _find_kwargs = enforce_server_rules(
             find_kwargs = find_kwargs,
             extract_fn_kwargs = extract_fn_kwargs,
             opt_load = opt_load,
         )
 
         run_id = await self.rpc_client.start(
-            find_kwargs = find_kwargs,
+            find_kwargs = _find_kwargs,
             extract_fn_kwargs = extract_fn_kwargs,
             opts_load = dataclasses.asdict(opt_load),
             opts_pipe = {} if opt_pipe_server is None else dataclasses.asdict(opt_pipe_server),
