@@ -10,7 +10,7 @@ import traceback
 
 import pymongo
 
-from ..options import LoadingOptions
+from ..options import LoadingOptions, PipelineOptions
 from ..link_resolvers import get_link_resolver
 from ..extract_fns import EXTRACT_FN_FACTORIES
 from ..process_fns import get_process_fn_server
