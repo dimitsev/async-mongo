@@ -25,7 +25,7 @@ class RemoteException(Exception):
 def enforce_server_rules(
     find_kwargs: dict,
     extract_fn_kwargs: dict,
-    opt_load: LoadingOptions, # on server!
+    opt_load: LoadingOptions,
 ):
     find_kwargs["projection"] = {"_id": False, "pictures": True, "picture_keys": True}
     
