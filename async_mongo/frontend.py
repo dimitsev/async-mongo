@@ -14,6 +14,8 @@ async def load_local(
     mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient | None = None,
 ) -> list[dict]:
 
+    r"""Pass `extract_fn_kwargs` without "rois" to load the latest extracted dataset."""
+
     if opt_pipe is None:
         opt_pipe = PipelineOptions()
 
@@ -51,7 +53,8 @@ async def process_remote(
     forbid_remote_mongo: bool = True,
     client: ProcessingClient | None = None,
 ):
-    r"""`rpc_server.py` must be running on NAS."""
+    r"""`rpc_server.py` must be running on NAS.
+    You must pass `extract_fn_kwargs` with "rois"."""
 
     if forbid_remote_mongo and opt_load.mongo_host != "localhost":
         raise RuntimeError("RPC server and mongo are on different machines. Just use `load_local()`.")
@@ -93,7 +96,8 @@ async def load_remote(
     mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient = None,
 ) -> list[dict]:
 
-    r"""`rpc_server.py` must be running on NAS."""
+    r"""`rpc_server.py` must be running on NAS.
+    Pass `extract_fn_kwargs` without "rois" to load the latest extracted dataset."""
 
     if "rois" in extract_fn_kwargs:
         await process_remote(
