@@ -6,7 +6,9 @@ import numpy as np
 import numba
 import skimage
 
-from ..errors import RoiError
+
+class RoiError(IndexError):
+    pass
 
 
 tweezer_pic_pattern = r"tweezer_pic(?P<suffix>_(?P<index>\d+)_(?P<camera>\w+))"

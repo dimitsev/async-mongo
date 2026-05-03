@@ -1,7 +1,6 @@
 import asyncio
 import contextlib
 import functools
-import re
 import typing
 
 import pymongo
@@ -10,7 +9,7 @@ import pymongo
 
 from .options import LoadingOptions
 from .extract_fns.tweezers import tweezer_pic_match
-from .cache import link_resolver_apply_cache
+from .cache import link_resolver_apply_cache_standalone, link_resolver_apply_cache_server
 
 
 class LinkResolverDummy:
@@ -78,8 +77,14 @@ def get_link_resolver(opt_load: LoadingOptions) -> type:
             self.cache_coll = mongo[opt_load.database][opt_load.cache_collection]
             # self.agridfs = gridfs.AsyncGridFS(mongo[opt_load.database])
 
-            self.apply_cache = functools.partial(
-                link_resolver_apply_cache,
+            self.apply_cache_standalone = functools.partial(
+                link_resolver_apply_cache_standalone,
+                cache_coll = self.cache_coll,
+                opt_load = opt_load,
+            )
+
+            self.apply_cache_server = functools.partial(
+                link_resolver_apply_cache_server,
                 cache_coll = self.cache_coll,
                 opt_load = opt_load,
             )
@@ -93,8 +98,7 @@ def get_link_resolver(opt_load: LoadingOptions) -> type:
             pass # close active connections here; mongo is closed externally
         
         
-        async def __call__(self, doc: dict) -> dict:
-            # resolve links inside `doc`, such as ObjectIds
+        async def resolve_standalone(self, doc: dict) -> dict:
 
             tweezer_pic_keys, other_pic_keys = self.filter_picture_keys(doc["picture_keys"])
 
@@ -129,6 +133,24 @@ def get_link_resolver(opt_load: LoadingOptions) -> type:
             return doc
         
         
+        async def resolve_server(self, doc: dict) -> dict:
+
+            tweezer_pic_keys = self.filter_picture_keys(doc["picture_keys"])[0]
+
+            cache_misses = []
+            if len(tweezer_pic_keys) > 0:
+                cache_misses = await self.apply_cache_server(doc["pictures"], tweezer_pic_keys)
+
+            if cache_misses:
+                pic_doc = await self.pictures_coll.find_one(
+                    filter = {"_id": doc["pictures"]},
+                    projection = {"_id": False} | {k: True for k in cache_misses},
+                )
+                doc |= pic_doc
+            
+            return doc
+        
+        
         def filter_picture_keys(self, picture_keys: list[str]) -> tuple[list[str], list[str]]:
 
             r"""Needed for both camera pic filtering (LinkResolver's
@@ -141,14 +163,15 @@ def get_link_resolver(opt_load: LoadingOptions) -> type:
                 
                 if (m := tweezer_pic_match(k)):
                     idx, cam = m.group("index", "camera")
+                    if not tweezer_pic_camera[cam]:
+                        continue
                     if tweezer_pic_excl_filtering:
                         if int(idx) in opt_load.tweezer_pic_exclude[cam]:
                             continue
                     if tweezer_pic_incl_filtering:
                         if int(idx) not in opt_load.tweezer_pic_include[cam]:
                             continue
-                    if tweezer_pic_camera[cam]:
-                        tweezer_pic_keys.append(k)
+                    tweezer_pic_keys.append(k)
                 else:
                     other_pic_keys.append(k)
             

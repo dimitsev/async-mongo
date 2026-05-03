@@ -4,10 +4,13 @@ import pymongo
 
 from .encoding import mongo_encode_sync, mongo_decode_sync
 from .options import LoadingOptions
-from .errors import CacheError
 
 
-async def link_resolver_apply_cache(
+class CacheError(Exception):
+    pass
+
+
+async def link_resolver_apply_cache_standalone(
     cache_coll: pymongo.asynchronous.collection.AsyncCollection,
     opt_load: LoadingOptions,
     doc: dict, # raw document from exp. shot collection
@@ -67,6 +70,29 @@ async def link_resolver_apply_cache(
         cache_misses = [k for k in tweezer_pic_keys if k not in cache_hits]
 
         return doc, cache_misses
+
+
+async def link_resolver_apply_cache_server(
+    cache_coll: pymongo.asynchronous.collection.AsyncCollection,
+    opt_load: LoadingOptions,
+    pictures_id: bson.objectid.ObjectId, # "pictures"-key from exp. shot collection
+    tweezer_pic_keys: list[str], # to be looked up in cache
+) -> list[str]:
+
+    async with self.cache_coll.find(
+        filter = {
+            "pictures_id": pictures_id,
+            "picture_key": {"$in": tweezer_pic_keys},
+            "extract_hash": opt_load.extract_hash,
+        },
+        projection = {"_id": False, "picture_key": True},
+    ) as cursor:
+        cache_docs = await cursor.to_list()
+
+    cache_hits = [c_doc["picture_key"] for c_doc in cache_docs]
+    cache_misses = [k for k in tweezer_pic_keys if k not in cache_hits]
+
+    return cache_misses
 
 
 def generate_cache_docs(extract_hash: str, extracted: dict) -> list[dict]:

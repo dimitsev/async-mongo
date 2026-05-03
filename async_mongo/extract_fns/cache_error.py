@@ -1,6 +1,7 @@
 import typing
+
 from .tweezers import tweezer_pic_match
-from ..errors import CacheError
+from ..cache import CacheError
 
 
 def get_extract_CacheError(*args, **kwargs) -> typing.Callable:

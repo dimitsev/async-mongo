@@ -46,24 +46,22 @@ async def find_process(
 
         async def producer():
             async with doc_coll.find(**find_kwargs) as cursor:
-                idx = 0
                 async for doc in cursor:
-                    await loading_queue.put((idx, doc))
+                    await loading_queue.put(doc)
                     progress_array[1] += 1
-                    idx += 1
                 for _ in range(opt_pipe.n_workers_resolver):
-                    await loading_queue.put((-1, None))
+                    await loading_queue.put(None)
 
         async def resolver():
-            async with link_resolver(mongo=mongo, opt_load=opt_load) as resolve:
+            async with link_resolver(mongo=mongo, opt_load=opt_load) as lr:
 
                 async def worker():
                     while True:
-                        idx, doc = await loading_queue.get()
+                        doc = await loading_queue.get()
                         if doc is None:
                             break
-                        doc_resolved = await resolve(doc)
-                        await processing_queue.put((idx, doc_resolved))
+                        doc_resolved = await lr.resolve_server(doc)
+                        await processing_queue.put(doc_resolved)
                         progress_array[2] += 1
 
                 async with asyncio.TaskGroup() as tg:
@@ -71,7 +69,7 @@ async def find_process(
                         tg.create_task(worker())
 
                 for _ in range(opt_pipe.n_workers_consumer):
-                    await processing_queue.put((-1, None))
+                    await processing_queue.put(None)
 
         loop = asyncio.get_running_loop()
         make_cache_docs = functools.partial(generate_cache_docs, opt_load.extract_hash)
@@ -81,7 +79,7 @@ async def find_process(
                 
                 async def worker():
                     while True:
-                        idx, doc = await processing_queue.get()
+                        doc = await processing_queue.get()
                         if doc is None:
                             break
                         doc_processed, extracted = await loop.run_in_executor(executor, process_fn, doc)
@@ -98,22 +96,31 @@ async def find_process(
 
         async def cache_writer():
 
-            async def worker():
-                batch = []
+            # async def worker():
+            #     batch = []
 
+            #     while True:
+            #         docs = await cache_queue.get()
+            #         if docs is None:
+            #             break
+            #         if docs:
+            #             batch.extend(docs)
+            #             if len(batch) >= opt_pipe.cache_writer_batch_size:
+            #                 await cache_coll.insert_many(batch)
+            #                 batch = []
+            #         progress_array[4] += 1
+
+            #     if batch:
+            #         await cache_coll.insert_many(batch)
+
+            async def worker():
                 while True:
                     docs = await cache_queue.get()
                     if docs is None:
                         break
                     if docs:
-                        batch.extend(docs)
-                        if len(batch) >= opt_pipe.cache_writer_batch_size:
-                            await cache_coll.insert_many(batch)
-                            batch = []
+                        await cache_coll.insert_many(docs)
                     progress_array[4] += 1
-
-                if batch:
-                    await cache_coll.insert_many(batch)
 
             async with asyncio.TaskGroup() as tg:
                 for _ in range(opt_pipe.n_workers_cache_writer):

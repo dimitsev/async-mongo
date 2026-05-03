@@ -6,7 +6,7 @@ import pymongo
 from tqdm.auto import tqdm
 
 from ..options import LoadingOptions, PipelineOptions, DisplayOptions
-from .link_resolver import get_link_resolver, normalize_link_resolver
+from ..link_resolvers import get_link_resolver, normalize_link_resolver
 from ..extract_fns import EXTRACT_FN_FACTORIES
 from ..process_fns import get_process_fn
 from ..cache import generate_cache_docs
@@ -72,14 +72,14 @@ async def find_process_return(
 
     async def resolver():
         with tqdm_bar("pictures (network-limited)", 1, opt_disp.show_resolver_progress) as bar:
-            async with link_resolver(mongo=mongo, opt_load=opt_load) as resolve:
+            async with link_resolver(mongo=mongo, opt_load=opt_load) as lr:
                 
                 async def worker():
                     while True:
                         idx, doc = await loading_queue.get()
                         if doc is None:
                             break
-                        doc_resolved = await resolve(doc)
+                        doc_resolved = await lr.resolve_standalone(doc)
                         await processing_queue.put((idx, doc_resolved))
                         bar.update(1)
                 
