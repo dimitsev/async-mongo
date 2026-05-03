@@ -1,7 +1,7 @@
 import pymongo
 
 from .local.local import find_process_return
-from .remote.client import MongoStreamerClient
+from .remote.client import ProcessingClient
 from .options import LoadingOptions, PipelineOptions, DisplayOptions, ClientOptions
 
 
@@ -49,7 +49,7 @@ async def process_remote(
     opt_pipe_server: PipelineOptions | None = None, # default values are chosen by server
     opt_disp_server: DisplayOptions | None = None,
     forbid_remote_mongo: bool = True,
-    client: MongoStreamerClient | None = None,
+    client: ProcessingClient | None = None,
 ):
     r"""`rpc_server.py` must be running on NAS."""
 
@@ -61,7 +61,7 @@ async def process_remote(
     
     if client is None:
         assert isinstance(opt_client, ClientOptions)
-        async with MongoStreamerClient(opt_client=opt_client) as client:
+        async with ProcessingClient(opt_client=opt_client) as client:
             await client.run(
                 find_kwargs = find_kwargs,
                 extract_fn_kwargs = extract_fn_kwargs,
@@ -89,22 +89,23 @@ async def load_remote(
     opt_pipe_local: PipelineOptions | None = None,
     opt_disp_local: DisplayOptions | None = None,
     forbid_remote_mongo: bool = True,
-    client: MongoStreamerClient | None = None,
+    client: ProcessingClient | None = None,
     mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient = None,
 ) -> list[dict]:
 
     r"""`rpc_server.py` must be running on NAS."""
 
-    await process_remote(
-        find_kwargs = find_kwargs,
-        extract_fn_kwargs = extract_fn_kwargs,
-        opt_load = opt_load,
-        opt_client = opt_client,
-        opt_pipe_server = opt_pipe_server,
-        opt_disp_server = opt_disp_server,
-        forbid_remote_mongo = forbid_remote_mongo,
-        client = client,
-    )
+    if "rois" in extract_fn_kwargs:
+        await process_remote(
+            find_kwargs = find_kwargs,
+            extract_fn_kwargs = extract_fn_kwargs,
+            opt_load = opt_load,
+            opt_client = opt_client,
+            opt_pipe_server = opt_pipe_server,
+            opt_disp_server = opt_disp_server,
+            forbid_remote_mongo = forbid_remote_mongo,
+            client = client,
+        )
 
     return await load_local(
         find_kwargs = find_kwargs,

@@ -30,29 +30,29 @@ def enforce_server_rules(
     _find_kwargs = find_kwargs | {"projection": {"_id": False, "pictures": True, "picture_keys": True}}
     
     if "rois" not in extract_fn_kwargs:
-        raise ValueError("`load_remote()` cannot run without `extract_fn_kwargs[\"rois\"]`. Use `load_local()`.")
+        raise ValueError("`process_remote()` cannot run without `extract_fn_kwargs[\"rois\"]`. Use `load_local()`.")
 
     if opt_load.link_resolver is not None:
-        raise ValueError("`load_remote()` cannot serialize `opt_load.link_resolver` over RPC. Use `load_local()`.")
+        raise ValueError("`process_remote()` cannot serialize `opt_load.link_resolver` over RPC. Use `load_local()`.")
 
     if opt_load.extract_fn is not None:
-        raise ValueError("`load_remote()` cannot serialize `opt_load.extract_fn` over RPC. Use `load_local()`.")
+        raise ValueError("`process_remote()` cannot serialize `opt_load.extract_fn` over RPC. Use `load_local()`.")
 
     if opt_load.process_fn is not None:
-        raise ValueError("`load_remote()` cannot serialize `opt_load.process_fn` over RPC. Use `load_local()`.")
+        raise ValueError("`process_remote()` cannot serialize `opt_load.process_fn` over RPC. Use `load_local()`.")
 
     allowed_extract_fns = ["tweezers"]
 
     if opt_load.extract_fn_factory not in allowed_extract_fns:
-        raise ValueError(f"`load_remote()` supports only `opt_load.extract_fn_factory in {allowed_extract_fns}`. Use `load_local()`.")
+        raise ValueError(f"`process_remote()` supports only `opt_load.extract_fn_factory in {allowed_extract_fns}`. Use `load_local()`.")
 
     if opt_load.keep_pictures:
-        raise ValueError(f"`load_remote()` does not support `opt_load.keep_pictures=True`. Use `load_local()`.")
+        raise ValueError(f"`process_remote()` does not support `opt_load.keep_pictures=True`. Use `load_local()`.")
 
     return _find_kwargs
 
 
-class MongoStreamerClient:
+class ProcessingClient:
 
     def __init__(self, opt_client: ClientOptions):
         self.opt_client = opt_client

@@ -4,8 +4,6 @@ import ctypes
 import functools
 import multiprocessing.connection
 import multiprocessing.queues
-import pickle
-import struct
 import traceback
 
 import pymongo
@@ -122,7 +120,7 @@ async def find_process(
             tg.create_task(cache_writer())
 
 
-def _child(
+def ProcessingWorker(
     error_queue: multiprocessing.queues.Queue,
     progress_array: ctypes.Array[ctypes.c_long], # dynamically generated `multiprocessing.sharedctypes.c_long_Array_5`, int64: https://docs.python.org/3/library/array.html#module-array
     find_kwargs: dict,
@@ -130,11 +128,6 @@ def _child(
     opts_load: dict,
     opts_pipe: dict,
 ):
-    r"""Entry point for the find-and-process subprocess. Runs in a fresh
-    Python interpreter (spawn context). Owns its own asyncio loop, mongo
-    connection pool and CPU thread pool. Contact with the parent is
-    limited to: the pipe (`send_conn`, framed pickled docs), the shared
-    progress array, and a one-shot error queue."""
     try:
         asyncio.run(find_process(
             progress_array = progress_array,

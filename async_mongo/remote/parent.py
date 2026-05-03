@@ -10,7 +10,7 @@ import queue
 import time
 import uuid
 
-from .child import _child
+from .child import ProcessingWorker
 
 
 log = logging.getLogger("async_mongo.server")
@@ -69,7 +69,7 @@ class ProcessingService:
         progress_array = self._mp_ctx.Array("q", [-1, 0, 0, 0, 0], lock=False)
 
         process = self._mp_ctx.Process(
-            target = _child,
+            target = ProcessingWorker,
             kwargs = dict(
                 error_queue = error_queue,
                 progress_array = progress_array,
