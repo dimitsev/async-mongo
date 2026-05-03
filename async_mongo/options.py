@@ -122,16 +122,16 @@ class PipelineOptions:
     # default values were tested to be best on 6 CPU cores and 10 Gbit/s link to NAS
     n_workers_resolver: int = 4 # async workers fetch from pic_collection and cache_collection
     n_threads_consumer: int = 1 # threads execute process_fn
-    n_workers_consumer: int = 4 # async workers distribute processed docs
-    n_workers_cache_writer: int = 4 # async workers batch-write to cache_collection
+    n_workers_consumer: int = 2 # async workers distribute processed docs
+    n_workers_cache_writer: int = 2 # async workers batch-write to cache_collection
 
     ### limits on memory usage (0 means unlimited) ###
-    loading_queue_size: int = 100 # in documents, from doc_collection (1 doc. per exp. shot)
-    processing_queue_size: int = 100 # in documents, from pic_collection or cache_collection (1 doc. per exp. shot)
-    cache_queue_size: int = 100 # in documents, to cache_collection (1 doc. per exp. shot)
+    loading_queue_size: int = 1000 # in documents, from doc_collection (1 doc. per exp. shot)
+    processing_queue_size: int = 1000 # in documents, from pic_collection or cache_collection (1 doc. per exp. shot)
+    cache_queue_size: int = 1000 # in documents, to cache_collection (1 doc. per exp. shot)
 
     ### cache writer batching ###
-    cache_writer_batch_size: int = 100 # in pictures, triggers a mongo `insert_many` when reached
+    cache_writer_batch_size: int = 200 # in pictures, triggers a mongo `insert_many` when reached
 
 
 @dataclass
