@@ -45,13 +45,15 @@ async def find_process_return(
     count_kwargs = {k: v for k, v in find_kwargs.items() if k in ["skip", "limit", "collation", "hint"]}
     n_docs = await doc_coll.count_documents(find_kwargs.get("filter", {}), **count_kwargs)
 
-    def tqdm_bar(desc: str, pos: int, enable: bool):
+    prefix = "[local]"
+
+    def secondary_bar(desc: str, pos: int):
         return tqdm(
             total = n_docs,
-            desc = desc,
-            position = pos+1,
+            desc = prefix + " " + desc,
+            position = pos + 1,
             leave = opt_disp.leave_secondary_bars,
-            disable = not enable,
+            disable = not opt_disp.show_secondary_bars,
         )
 
     loading_queue = asyncio.Queue(maxsize=opt_pipe.loading_queue_size)
@@ -60,7 +62,7 @@ async def find_process_return(
         cache_queue = asyncio.Queue(maxsize=opt_pipe.cache_queue_size)
 
     async def producer():
-        with tqdm_bar("exp. shots (network-limited)", 0, opt_disp.show_producer_progress) as bar:
+        with secondary_bar("exp. shots (network-limited)", 0) as bar:
             async with doc_coll.find(**find_kwargs) as cursor:
                 idx = 0
                 async for doc in cursor:
@@ -71,7 +73,7 @@ async def find_process_return(
                     await loading_queue.put((-1, None))
 
     async def resolver():
-        with tqdm_bar("pictures (network-limited)", 1, opt_disp.show_resolver_progress) as bar:
+        with secondary_bar("pictures (network-limited)", 1) as bar:
             async with link_resolver(mongo=mongo, opt_load=opt_load) as lr:
                 
                 async def worker():
@@ -95,7 +97,7 @@ async def find_process_return(
         make_cache_docs = functools.partial(generate_cache_docs, opt_load.extract_hash)
     
     async def consumer() -> list[dict]:
-        with tqdm_bar("processing (CPU-limited)", 2, opt_disp.show_consumer_progress) as bar:
+        with secondary_bar("processing (CPU-limited)", 2) as bar:
             with ThreadPoolExecutor(max_workers=opt_pipe.n_threads_consumer) as executor:
                 buffer = {}
                 
@@ -128,7 +130,7 @@ async def find_process_return(
     
     if opt_load.do_cache_writes:
         async def cache_writer():
-            with tqdm_bar("cache writing (network-limited)", 3, opt_disp.show_cache_writer_progress) as bar:
+            with secondary_bar("cache writing (network-limited)", 3) as bar:
         
                 async def worker():
                     batch = []
@@ -150,7 +152,7 @@ async def find_process_return(
                     for _ in range(opt_pipe.n_workers_cache_writer):
                         tg.create_task(worker())
     
-    with tqdm(total=n_docs, desc="overall", position=0, leave=opt_disp.leave_main_bars) as main_bar:
+    with tqdm(total=n_docs, desc=prefix, position=0, leave=opt_disp.leave_main_bars) as main_bar:
         async with asyncio.TaskGroup() as tg:
             tg.create_task(producer())
             tg.create_task(resolver())

@@ -140,12 +140,9 @@ class PipelineOptions:
 class DisplayOptions:
 
     ### tqdm progress bars ###
-    show_producer_progress: bool = True
-    show_resolver_progress: bool = True
-    show_consumer_progress: bool = True
-    show_cache_writer_progress: bool = True
-    leave_main_bars: bool = True # keep bars around after loading completes
-    leave_secondary_bars: bool = False # keep bars around after loading completes
+    leave_main_bars: bool = True # keep around after completion
+    show_secondary_bars: bool = True # producer, resolver, consumer, cache_writer
+    leave_secondary_bars: bool = False # keep around after completion
 
 
 @dataclass

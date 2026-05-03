@@ -105,37 +105,33 @@ class ProcessingClient:
                 break
             await asyncio.sleep(0.1)
 
-        def tqdm_bar(desc: str, pos: int, enable: bool):
+        prefix = f"[{opt_client.rpc_host}:{opt_client.rpc_port}]"
+
+        def secondary_bar(desc: str, pos: int):
             return tqdm(
                 total = progress["n_docs"],
-                desc = desc,
-                position = pos+1,
-                leave = opt_disp.leave_secondary_bars,
-                disable = not enable,
+                desc = prefix + " " + desc,
+                position = pos + 1,
+                leave = opt_disp_server.leave_secondary_bars,
+                disable = not opt_disp_server.show_secondary_bars,
             )
         
-        bar_configs = {
-            "exp. shots (network)": opt_disp_server.show_producer_progress,
-            "pictures (network)": opt_disp_server.show_resolver_progress,
-            "processing (CPU)": opt_disp_server.show_consumer_progress,
-            "cache writing (network)": opt_disp_server.show_cache_writer_progress,
-        }
+        bar_descs = [
+            "exp. shots (network)",
+            "pictures (network)",
+            "processing (CPU)",
+            "cache writing (network)",
+        ]
 
         with contextlib.ExitStack() as stack:
 
-            prefix = f"[{opt_client.rpc_host}:{opt_client.rpc_port}] "
-
             main_bar = stack.enter_context(tqdm(
                 total = progress["n_docs"],
-                desc = prefix + "overall",
+                desc = prefix,
                 position = 0,
                 leave = opt_disp_server.leave_main_bars,
             ))
-
-            server_bars = {
-                i: stack.enter_context(tqdm_bar(prefix+desc, i, enabled))
-                for i, (desc, enabled) in enumerate(bar_configs.items())
-            }
+            server_bars = {i: stack.enter_context(secondary_bar(desc, i)) for i, desc in enumerate(bar_descs)}
 
             async def poller():
                 while True:
