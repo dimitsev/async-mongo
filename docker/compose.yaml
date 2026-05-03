@@ -23,8 +23,6 @@ services:
       # Unbuffered stderr/stdout so the asyncio exception handler and
       # any uncaught child-side prints appear in `docker logs` live.
       PYTHONUNBUFFERED: "1"
-      # Don't scatter __pycache__/ into the bind-mounted repo on the host.
-      PYTHONDONTWRITEBYTECODE: "1"
 
     volumes:
       # Bind-mount the repo root (one level up from this compose.yml)
