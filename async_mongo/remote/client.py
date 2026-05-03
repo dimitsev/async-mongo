@@ -78,9 +78,9 @@ class MongoStreamerClient:
         self,
         find_kwargs: dict,
         extract_fn_kwargs: dict,
-        opt_load: LoadingOptions, # on server!
-        opt_pipe: PipelineOptions | None, # on server!
-        opt_disp: DisplayOptions | None, # for server's progress!
+        opt_load: LoadingOptions,
+        opt_pipe_server: PipelineOptions | None,
+        opt_disp_server: DisplayOptions,
     ) -> list[dict]:
 
         opt_client = self.opt_client
@@ -95,7 +95,7 @@ class MongoStreamerClient:
             find_kwargs = find_kwargs,
             extract_fn_kwargs = extract_fn_kwargs,
             opts_load = dataclasses.asdict(opt_load),
-            opts_pipe = {} if opt_pipe is None else dataclasses.asdict(opt_pipe),
+            opts_pipe = {} if opt_pipe_server is None else dataclasses.asdict(opt_pipe_server),
         )
 
         # wait for n_docs to be known
@@ -110,15 +110,15 @@ class MongoStreamerClient:
                 total = progress["n_docs"],
                 desc = desc,
                 position = pos,
-                leave = opt_disp.leave_bars,
+                leave = opt_disp_server.leave_bars,
                 disable = not enable,
             )
         
         bar_configs = {
-            "exp. shots (network)": opt_disp.show_producer_progress,
-            "pictures (network)": opt_disp.show_resolver_progress,
-            "processing (CPU)": opt_disp.show_consumer_progress,
-            "cache writing (network)": opt_disp.show_cache_writer_progress,
+            "exp. shots (network)": opt_disp_server.show_producer_progress,
+            "pictures (network)": opt_disp_server.show_resolver_progress,
+            "processing (CPU)": opt_disp_server.show_consumer_progress,
+            "cache writing (network)": opt_disp_server.show_cache_writer_progress,
         }
 
         with contextlib.ExitStack() as stack:
@@ -148,23 +148,60 @@ class MongoStreamerClient:
 async def process_remote(
     find_kwargs: dict,
     extract_fn_kwargs: dict,
-    opt_load: LoadingOptions, # on server!
+    opt_load: LoadingOptions,
     opt_client: ClientOptions,
-    opt_pipe: PipelineOptions | None = None, # on server!
-    opt_disp: DisplayOptions | None = None, # for server's progress!
+    opt_pipe_server: PipelineOptions | None = None, # default values are chosen by server
+    opt_disp_server: DisplayOptions | None = None,
     forbid_remote_mongo: bool = True,
-) -> list[dict]:
-    
+):
     r"""`rpc_server.py` must be running on NAS."""
 
     if forbid_remote_mongo and opt_load.mongo_host != "localhost":
         raise ValueError("If the RPC server is not running on the same machine as mongo, just use `load_local()`.")
+
+    if opt_disp_server is None:
+        opt_disp_server = DisplayOptions()
 
     async with MongoStreamerClient(opt_client=opt_client) as client:
         return await client.run(
             find_kwargs = find_kwargs,
             extract_fn_kwargs = extract_fn_kwargs,
             opt_load = opt_load,
-            opt_pipe = opt_pipe,
-            opt_disp = opt_disp,
+            opt_pipe_server = opt_pipe_server,
+            opt_disp_server = opt_disp_server,
         )
+
+
+async def load_remote(
+    find_kwargs: dict,
+    extract_fn_kwargs: dict,
+    opt_load: LoadingOptions,
+    opt_client: ClientOptions,
+    opt_pipe_server: PipelineOptions | None = None, # default values are chosen by server
+    opt_disp_server: DisplayOptions | None = None,
+    opt_pipe_local: PipelineOptions | None = None,
+    opt_disp_local: DisplayOptions | None = None,
+    forbid_remote_mongo: bool = True,
+    mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient = None,
+) -> list[dict]:
+
+    r"""`rpc_server.py` must be running on NAS."""
+
+    await process_remote(
+        find_kwargs = find_kwargs,
+        extract_fn_kwargs = extract_fn_kwargs,
+        opt_load = opt_load,
+        opt_client = opt_client,
+        opt_pipe = opt_pipe_server,
+        opt_disp = opt_disp_server,
+        forbid_remote_mongo = forbid_remote_mongo,
+    )
+
+    return await load_local(
+        find_kwargs = find_kwargs,
+        extract_fn_kwargs = extract_fn_kwargs,
+        opt_load = opt_load,
+        opt_pipe = opt_pipe_local,
+        opt_disp = opt_disp_local,
+        mongo = mongo,
+    )
