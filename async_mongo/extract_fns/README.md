@@ -1,1 +1,0 @@
-If you pass `extract_fn_factory = "tweezers"` without specifying `extract_fn_kwargs["rois"]`, the latest cache doc for each image will be loaded. Exception are thrown, if an image has no cache doc available or if more than 1 `"extract_hash"` exists among all loaded cache docs.
