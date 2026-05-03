@@ -45,7 +45,14 @@ class ProcessingService:
     def __init__(self, loop):
         self._loop = loop
         self._runs: dict[str, Run] = {}
-        self._mp_ctx = multiprocessing.get_context("spawn")
+
+        if "forkserver" in multiprocessing.get_all_start_methods():
+            self._mp_ctx = multiprocessing.get_context("forkserver")
+            self._mp_ctx.set_forkserver_preload(["async_mongo.remote.child"])
+            log.info("multiprocessing context: forkserver (child modules preloaded)")
+        else:
+            self._mp_ctx = multiprocessing.get_context("spawn")
+            log.info("multiprocessing context: spawn (forkserver unavailable on this platform)")
 
 
     def start(
