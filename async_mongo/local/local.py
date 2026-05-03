@@ -157,39 +157,3 @@ async def find_process_return(
             tg.create_task(cache_writer())
 
     return consumer_task.result()
-
-
-async def load_local(
-    find_kwargs: dict,
-    extract_fn_kwargs: dict,
-    opt_load: LoadingOptions,
-    opt_pipe: PipelineOptions | None = None,
-    opt_disp: DisplayOptions | None = None,
-    mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient = None,
-) -> list[dict]:
-
-    if opt_pipe is None:
-        opt_pipe = PipelineOptions()
-
-    if opt_disp is None:
-        opt_disp = DisplayOptions()
-
-    if mongo is None:
-        async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt_load.mongo_host, opt_load.mongo_port) as mongo:
-            return await find_process_return(
-                find_kwargs = find_kwargs,
-                extract_fn_kwargs = extract_fn_kwargs,
-                opt_load = opt_load,
-                opt_pipe = opt_pipe,
-                opt_disp = opt_disp,
-                mongo = mongo,
-            )
-    else:
-        return await find_process_return(
-            find_kwargs = find_kwargs,
-            extract_fn_kwargs = extract_fn_kwargs,
-            opt_load = opt_load,
-            opt_pipe = opt_pipe,
-            opt_disp = opt_disp,
-            mongo = mongo,
-        )

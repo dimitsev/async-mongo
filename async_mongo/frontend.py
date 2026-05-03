@@ -1,0 +1,116 @@
+import pymongo
+
+from .local.local import find_process_return
+from .remote.client import MongoStreamerClient
+from ..options import LoadingOptions, PipelineOptions, DisplayOptions
+
+
+async def load_local(
+    find_kwargs: dict,
+    extract_fn_kwargs: dict,
+    opt_load: LoadingOptions,
+    opt_pipe: PipelineOptions | None = None,
+    opt_disp: DisplayOptions | None = None,
+    mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient | None = None,
+) -> list[dict]:
+
+    if opt_pipe is None:
+        opt_pipe = PipelineOptions()
+
+    if opt_disp is None:
+        opt_disp = DisplayOptions()
+
+    if mongo is None:
+        async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt_load.mongo_host, opt_load.mongo_port) as mongo:
+            return await find_process_return(
+                find_kwargs = find_kwargs,
+                extract_fn_kwargs = extract_fn_kwargs,
+                opt_load = opt_load,
+                opt_pipe = opt_pipe,
+                opt_disp = opt_disp,
+                mongo = mongo,
+            )
+    else:
+        return await find_process_return(
+            find_kwargs = find_kwargs,
+            extract_fn_kwargs = extract_fn_kwargs,
+            opt_load = opt_load,
+            opt_pipe = opt_pipe,
+            opt_disp = opt_disp,
+            mongo = mongo,
+        )
+
+
+async def process_remote(
+    find_kwargs: dict,
+    extract_fn_kwargs: dict,
+    opt_load: LoadingOptions,
+    opt_client: ClientOptions | None = None,
+    opt_pipe_server: PipelineOptions | None = None, # default values are chosen by server
+    opt_disp_server: DisplayOptions | None = None,
+    forbid_remote_mongo: bool = True,
+    client: MongoStreamerClient | None = None,
+):
+    r"""`rpc_server.py` must be running on NAS."""
+
+    if forbid_remote_mongo and opt_load.mongo_host != "localhost":
+        raise RuntimeError("RPC server and mongo are on different machines. Just use `load_local()`.")
+
+    if opt_disp_server is None:
+        opt_disp_server = DisplayOptions()
+    
+    if client is None:
+        assert isinstance(opt_client, ClientOptions)
+        async with MongoStreamerClient(opt_client=opt_client) as client:
+            await client.run(
+                find_kwargs = find_kwargs,
+                extract_fn_kwargs = extract_fn_kwargs,
+                opt_load = opt_load,
+                opt_pipe_server = opt_pipe_server,
+                opt_disp_server = opt_disp_server,
+            )
+    else:
+        await client.run(
+            find_kwargs = find_kwargs,
+            extract_fn_kwargs = extract_fn_kwargs,
+            opt_load = opt_load,
+            opt_pipe_server = opt_pipe_server,
+            opt_disp_server = opt_disp_server,
+        )
+
+
+async def load_remote(
+    find_kwargs: dict,
+    extract_fn_kwargs: dict,
+    opt_load: LoadingOptions,
+    opt_client: ClientOptions | None = None,
+    opt_pipe_server: PipelineOptions | None = None, # default values are chosen by server
+    opt_disp_server: DisplayOptions | None = None,
+    opt_pipe_local: PipelineOptions | None = None,
+    opt_disp_local: DisplayOptions | None = None,
+    forbid_remote_mongo: bool = True,
+    client: MongoStreamerClient | None = None,
+    mongo: pymongo.asynchronous.mongo_client.AsyncMongoClient = None,
+) -> list[dict]:
+
+    r"""`rpc_server.py` must be running on NAS."""
+
+    await process_remote(
+        find_kwargs = find_kwargs,
+        extract_fn_kwargs = extract_fn_kwargs,
+        opt_load = opt_load,
+        opt_client = opt_client,
+        opt_pipe_server = opt_pipe_server,
+        opt_disp_server = opt_disp_server,
+        forbid_remote_mongo = forbid_remote_mongo,
+        client = client,
+    )
+
+    return await load_local(
+        find_kwargs = find_kwargs,
+        extract_fn_kwargs = extract_fn_kwargs,
+        opt_load = opt_load,
+        opt_pipe = opt_pipe_local,
+        opt_disp = opt_disp_local,
+        mongo = mongo,
+    )
