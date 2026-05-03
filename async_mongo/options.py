@@ -123,7 +123,7 @@ class PipelineOptions:
     n_workers_resolver: int = 4 # async workers fetch from pic_collection and cache_collection
     n_threads_consumer: int = 1 # threads execute process_fn
     n_workers_consumer: int = 2 # async workers distribute processed docs
-    n_workers_cache_writer: int = 2 # async workers batch-write to cache_collection
+    n_workers_cache_writer: int = 1 # async workers batch-write to cache_collection
 
     ### limits on memory usage (0 means unlimited) ###
     loading_queue_size: int = 1000 # in documents, from doc_collection (1 doc. per exp. shot)
