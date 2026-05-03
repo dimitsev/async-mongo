@@ -103,7 +103,10 @@ def get_link_resolver(opt_load: LoadingOptions) -> type:
             tweezer_pic_keys, other_pic_keys = self.filter_picture_keys(doc["picture_keys"])
 
             if opt_load.use_cache and len(tweezer_pic_keys) > 0:
-                doc, cache_misses = await self.apply_cache_local(doc=doc, tweezer_pic_keys=tweezer_pic_keys)
+                doc, cache_misses = await self.apply_cache_local(
+                    doc = doc,
+                    tweezer_pic_keys = tweezer_pic_keys,
+                )
                 fetch_keys = cache_misses + other_pic_keys
             else:
                 fetch_keys = tweezer_pic_keys + other_pic_keys
@@ -139,7 +142,10 @@ def get_link_resolver(opt_load: LoadingOptions) -> type:
 
             cache_misses = []
             if len(tweezer_pic_keys) > 0:
-                cache_misses = await self.apply_cache_server(doc["pictures"], tweezer_pic_keys)
+                cache_misses = await self.apply_cache_server(
+                    pictures_id = doc["pictures"],
+                    tweezer_pic_keys = tweezer_pic_keys,
+                )
 
             if cache_misses:
                 pic_doc = await self.pictures_coll.find_one(
