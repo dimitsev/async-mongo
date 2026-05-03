@@ -49,8 +49,8 @@ async def find_process_return(
         return tqdm(
             total = n_docs,
             desc = desc,
-            position = pos,
-            leave = opt_disp.leave_bars,
+            position = pos + 1,
+            leave = False,
             disable = not enable,
         )
 
@@ -109,6 +109,8 @@ async def find_process_return(
                         if opt_load.do_cache_writes:
                             c_docs = make_cache_docs(extracted)
                             await cache_queue.put(c_docs)
+                        else:
+                            main_bar.update(1)
                 
                 async with asyncio.TaskGroup() as tg:
                     for _ in range(opt_pipe.n_threads_consumer+1):
@@ -140,6 +142,7 @@ async def find_process_return(
                                 await cache_coll.insert_many(batch)
                                 batch = []
                         bar.update(1)
+                        main_bar.update(1)
                     if batch:
                         await cache_coll.insert_many(batch)
                 
@@ -147,11 +150,12 @@ async def find_process_return(
                     for _ in range(opt_pipe.n_workers_cache_writer):
                         tg.create_task(worker())
     
-    async with asyncio.TaskGroup() as tg:
-        tg.create_task(producer())
-        tg.create_task(resolver())
-        consumer_task = tg.create_task(consumer())
-        if opt_load.do_cache_writes:
-            tg.create_task(cache_writer())
+    with tqdm(total=n_docs, desc="overall", position=0, leave=opt_disp.leave_bars) as main_bar:
+        async with asyncio.TaskGroup() as tg:
+            tg.create_task(producer())
+            tg.create_task(resolver())
+            consumer_task = tg.create_task(consumer())
+            if opt_load.do_cache_writes:
+                tg.create_task(cache_writer())
 
     return consumer_task.result()

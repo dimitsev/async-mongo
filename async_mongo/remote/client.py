@@ -109,8 +109,8 @@ class ProcessingClient:
             return tqdm(
                 total = progress["n_docs"],
                 desc = desc,
-                position = pos,
-                leave = opt_disp_server.leave_bars,
+                position = pos + 1,
+                leave = False,
                 disable = not enable,
             )
         
@@ -124,7 +124,14 @@ class ProcessingClient:
         with contextlib.ExitStack() as stack:
 
             prefix = f"[{opt_client.rpc_host}:{opt_client.rpc_port}] "
-            
+
+            main_bar = stack.enter_context(tqdm(
+                total = progress["n_docs"],
+                desc = prefix + "overall",
+                position = 0,
+                leave = opt_disp_server.leave_bars,
+            ))
+
             server_bars = {
                 i: stack.enter_context(tqdm_bar(prefix+desc, i, enabled))
                 for i, (desc, enabled) in enumerate(bar_configs.items())
@@ -135,11 +142,12 @@ class ProcessingClient:
                     progress = await self.rpc_client.get_progress(run_id)
                     for i, bar in server_bars.items():
                         bar.update(progress["n_done"][i] - bar.n)
+                    main_bar.update(progress["n_done"][3] - main_bar.n)
                     if progress["error"] is not None:
                         raise RemoteException(progress["error"])
                     if progress["done"]:
                         break
                     await asyncio.sleep(opt_client.progress_interval)
-            
+
             async with asyncio.TaskGroup() as tg:
                 tg.create_task(poller())
