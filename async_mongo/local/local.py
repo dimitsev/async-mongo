@@ -49,8 +49,8 @@ async def find_process_return(
         return tqdm(
             total = n_docs,
             desc = desc,
-            position = pos + 1,
-            leave = False,
+            position = pos+1,
+            leave = opt_disp.leave_secondary_bars,
             disable = not enable,
         )
 
@@ -150,7 +150,7 @@ async def find_process_return(
                     for _ in range(opt_pipe.n_workers_cache_writer):
                         tg.create_task(worker())
     
-    with tqdm(total=n_docs, desc="overall", position=0, leave=opt_disp.leave_bars) as main_bar:
+    with tqdm(total=n_docs, desc="overall", position=0, leave=opt_disp.leave_main_bars) as main_bar:
         async with asyncio.TaskGroup() as tg:
             tg.create_task(producer())
             tg.create_task(resolver())

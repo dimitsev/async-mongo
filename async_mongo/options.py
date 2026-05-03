@@ -144,7 +144,8 @@ class DisplayOptions:
     show_resolver_progress: bool = True
     show_consumer_progress: bool = True
     show_cache_writer_progress: bool = True
-    leave_bars: bool = True # keep bars around after loading completes
+    leave_main_bars: bool = True # keep bars around after loading completes
+    leave_secondary_bars: bool = False # keep bars around after loading completes
 
 
 @dataclass

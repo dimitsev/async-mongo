@@ -109,8 +109,8 @@ class ProcessingClient:
             return tqdm(
                 total = progress["n_docs"],
                 desc = desc,
-                position = pos + 1,
-                leave = False,
+                position = pos+1,
+                leave = opt_disp.leave_secondary_bars,
                 disable = not enable,
             )
         
@@ -129,7 +129,7 @@ class ProcessingClient:
                 total = progress["n_docs"],
                 desc = prefix + "overall",
                 position = 0,
-                leave = opt_disp_server.leave_bars,
+                leave = opt_disp_server.leave_main_bars,
             ))
 
             server_bars = {
