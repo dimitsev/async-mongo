@@ -11,7 +11,6 @@ import time
 import uuid
 
 from .child import _child
-from ..options import Options
 
 
 log = logging.getLogger("async_mongo.server")
@@ -19,16 +18,13 @@ log = logging.getLogger("async_mongo.server")
 
 @dataclass
 class Run:
-
-    run_id: str # for unique identification
+    run_id: str
+    error_queue: multiprocessing.queues.Queue
     # dynamically generated `multiprocessing.sharedctypes.c_long_Array_5`, int64: https://docs.python.org/3/library/array.html#module-array
-    progress_array: ctypes.Array[ctypes.c_long] # for child process
-    error_queue: multiprocessing.queues.Queue # for child process
-    process: multiprocessing.context.SpawnProcess # for `_aborter`
-
-    ### for `_aborter` ###
-    last_client_activity: float = field(default_factory=time.monotonic)
+    progress_array: ctypes.Array[ctypes.c_long]
+    process: multiprocessing.context.SpawnProcess
     cached_error: dict | None = None
+    last_client_activity: float = field(default_factory=time.monotonic)
 
 
 def new_run_id(runs: dict) -> str:
@@ -41,18 +37,7 @@ def new_run_id(runs: dict) -> str:
 N_BYTES_RUN_ID = len(new_run_id({}))
 
 CLIENT_INACTIVITY_TIMEOUT = 5.0  # seconds; activity is measured by `get_progress`
-
-_SERVER_OWNED_KEYS = []
-#     "n_workers_resolver",
-#     "n_threads_consumer",
-#     "n_workers_cache_writer",
-#     "n_threads_client",
-#     "loading_queue_size",
-#     "processing_queue_size",
-#     "stream_queue_size",
-#     "transfer_buffer_size",
-#     "cache_writer_batch_size",
-# ]
+CHILD_JOIN_TIMEOUT = 5.0 # seconds
 
 
 class ProcessingService:
@@ -60,68 +45,51 @@ class ProcessingService:
     def __init__(self, loop):
         self._loop = loop
         self._runs: dict[str, Run] = {}
-        self._server_opt = Options.m1()
         self._mp_ctx = multiprocessing.get_context("spawn")
 
 
     def start(
         self,
-        opts: dict,
-        extract_fn_kwargs: dict,
         find_kwargs: dict,
+        extract_fn_kwargs: dict,
+        opts_load: dict,
+        opts_pipe: dict,
     ) -> str:
-
-        overridden = {}
-        for k in _SERVER_OWNED_KEYS:
-            server_value = getattr(self._server_opt, k)
-            if opts[k] != server_value:
-                overridden[k] = (opts[k], server_value)
-
-        if overridden:
-            log.info(
-                "start: overrode %d client-supplied opt(s): %s",
-                len(overridden),
-                ", ".join(f"{k}: {c!r}->{s!r}" for k, (c, s) in overridden.items()),
-            )
-
-        for k in _SERVER_OWNED_KEYS:
-            opts[k] = getattr(self._server_opt, k)
-
-        opt = Options(**opts)
-
-        opt.resolve_runtime(extract_fn_kwargs) # populate `do_cache_writes` etc; child re-resolves for itself
-
+        
+        error_queue = self._mp_ctx.Queue(maxsize=1)
         # layout of `progress_array`: [producer, resolver, consumer, cache_writer, n_docs].
         # n_docs starts at -1 ("not yet computed") so we can distinguish from 0.
         progress_array = self._mp_ctx.Array("q", [-1, 0, 0, 0, 0], lock=False)
-        error_queue = self._mp_ctx.Queue(maxsize=1)
 
         process = self._mp_ctx.Process(
             target = _child,
-            name = f"async_mongo-child-{opt.mongo_host}",
             kwargs = dict(
-                progress_array = progress_array,
                 error_queue = error_queue,
-                opts = opts,
-                extract_fn_kwargs = extract_fn_kwargs,
+                progress_array = progress_array,
                 find_kwargs = find_kwargs,
+                extract_fn_kwargs = extract_fn_kwargs,
+                opts_load = opts_load,
+                opts_pipe = opts_pipe,
             ),
+            name = f"async_mongo-child-{opts_load['mongo_host']}",
             daemon = True,
         )
         process.start()
 
         run = Run(
-            run_id = new_run_id(self._runs), # for unique identification
-            progress_array = progress_array, # for child process
-            error_queue = error_queue, # for child process
-            process = process, # for `_aborter`
+            run_id = new_run_id(self._runs),
+            error_queue = error_queue,
+            progress_array = progress_array,
+            process = process,
         )
         self._runs[run.run_id] = run
 
-        log.info("run started: run_id=%s, mongo=%s:%d, db=%s, child_pid=%s",
-                 run.run_id, opt.mongo_host, opt.mongo_port, opt.database, process.pid)
+        log.info(
+            "run started: run_id=%s, mongo=%s:%d, db=%s, child_pid=%s",
+            run.run_id, opts_load["mongo_host"], opts_load["mongo_port"], opts_load["database"], process.pid,
+        )
 
-        self._loop.create_task(self._aborter(run))
+        self._loop.create_task(self._child_handler(run))
 
         return run.run_id
 
@@ -141,42 +109,35 @@ class ProcessingService:
         return {
             "n_docs": run.progress_array[0],
             "n_done": list(run.progress_array[1:5]),
-            "done": FIXME,
+            "done": not run.process.is_alive(),
             "error": run.cached_error,
         }
 
 
-    async def _aborter(self, run: Run):
+    async def _child_handler(self, run: Run):
         try:
             while (time_until_cancel := run.last_client_activity + CLIENT_INACTIVITY_TIMEOUT - time.monotonic()) > 0:
                 await asyncio.sleep(max(0.1, time_until_cancel))
 
-            process_alive = run.process.is_alive()
-            stream_done = run.stream_task is None or run.stream_task.done()
+            if run.process.is_alive():
 
-            if not process_alive and stream_done:
-                log.info("aborter: exited naturally, run_id=%s", run.run_id)
-                self._loop.call_later(60, self._cleanup_run, run.run_id) # 60s grace for late progress polls
-                return
-
-            log.warning("aborter: client inactive >%.1fs, killing run_id=%s (pid=%s)",
-                        CLIENT_INACTIVITY_TIMEOUT, run.run_id, run.process.pid)
-
-            if process_alive:
+                log.warning(
+                    "_child_handler: client inactive >%.1fs, killing run_id=%s (pid=%s)",
+                    CLIENT_INACTIVITY_TIMEOUT, run.run_id, run.process.pid,
+                )
                 run.process.terminate()
-                await self._loop.run_in_executor(None, run.process.join, 5.0)
+                await asyncio.to_thread(run.process.join, timeout=CHILD_JOIN_TIMEOUT)
+
                 if run.process.is_alive():
-                    log.warning("aborter: SIGTERM ignored, sending SIGKILL (run_id=%s)", run.run_id)
+                    log.warning("_child_handler: SIGTERM ignored, sending SIGKILL (run_id=%s)", run.run_id)
                     run.process.kill()
-                    await self._loop.run_in_executor(None, run.process.join)
-
-            if run.stream_task is not None and not run.stream_task.done():
-                run.stream_task.cancel()
-
-            self._cleanup_run(run.run_id)
+                    await asyncio.to_thread(run.process.join)
+                
+            else:
+                log.info("_child_handler: exited naturally, run_id=%s", run.run_id)
+                await asyncio.sleep(CLIENT_INACTIVITY_TIMEOUT)
+            
+            self._runs.pop(run.run_id, None)
+            
         except Exception:
-            log.exception("aborter crashed (run_id=%s)", run.run_id)
-
-
-    def _cleanup_run(self, run_id: str):
-        self._runs.pop(run_id, None)
+            log.exception("_child_handler crashed (run_id=%s)", run.run_id)

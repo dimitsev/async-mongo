@@ -21,11 +21,11 @@ def enforce_server_rules(
     if opt_load.link_resolver is not None:
         raise ValueError("`load_remote()` cannot serialize `opt_load.link_resolver` over RPC. Use `load_local()`.")
 
-    if opt_load.process_fn is not None:
-        raise ValueError("`load_remote()` cannot serialize `opt_load.process_fn` over RPC. Use `load_local()`.")
-
     if opt_load.extract_fn is not None:
         raise ValueError("`load_remote()` cannot serialize `opt_load.extract_fn` over RPC. Use `load_local()`.")
+
+    if opt_load.process_fn is not None:
+        raise ValueError("`load_remote()` cannot serialize `opt_load.process_fn` over RPC. Use `load_local()`.")
 
     allowed_extract_fns = ["tweezers"]
 
@@ -66,6 +66,7 @@ class MongoStreamerClient:
         extract_fn_kwargs: dict,
         opt_load: LoadingOptions, # on server!
         opt_pipe: PipelineOptions | None, # on server!
+        opt_disp: DisplayOptions | None, # for server's progress!
     ) -> list[dict]:
 
         opt_client = self.opt_client
@@ -80,7 +81,7 @@ class MongoStreamerClient:
             find_kwargs = find_kwargs,
             extract_fn_kwargs = extract_fn_kwargs,
             opts_load = dataclasses.asdict(opt_load),
-            opts_pipe = None if opt_pipe is None else dataclasses.asdict(opt_pipe),
+            opts_pipe = {} if opt_pipe is None else dataclasses.asdict(opt_pipe),
         )
 
         # wait for n_docs to be known
@@ -99,7 +100,7 @@ class MongoStreamerClient:
                 disable = not enable,
             )
         
-        bar_descriptions = {
+        bar_configs = {
             "exp. shots (network)": opt_disp.show_producer_progress,
             "pictures (network)": opt_disp.show_resolver_progress,
             "processing (CPU)": opt_disp.show_consumer_progress,
@@ -112,22 +113,22 @@ class MongoStreamerClient:
             
             server_bars = {
                 i: stack.enter_context(tqdm_bar(prefix+desc, i, enabled))
-                for i, (desc, enabled) in enumerate(bar_descriptions.items())
+                for i, (desc, enabled) in enumerate(bar_configs.items())
             }
 
-            async def poll_and_update() -> dict:
-                progress = await self.rpc_client.get_progress(run_id)
-                for worker_idx, bar in server_bars.items():
-                    bar.update(progress["n_done"][worker_idx] - bar.n)
-                return progress
+            async def poller():
+                while True:
+                    progress = await self.rpc_client.get_progress(run_id)
+                    for i, bar in server_bars.items():
+                        bar.update(progress["n_done"][i] - bar.n)
+                    if progress["error"] is not None:
+                        raise RemoteException(progress["error"])
+                    if progress["done"]:
+                        break
+                    await asyncio.sleep(opt_client.progress_interval)
             
-            while not progress["done"]:
-                progress = await poll_and_update()
-                if progress["error"] is not None:
-                    raise RemoteException(progress["error"])
-                await asyncio.sleep(opt_client.progress_interval)
-            
-            await poll_and_update()
+            async with asyncio.TaskGroup() as tg:
+                tg.create_task(poller())
 
 
 async def process_remote(
@@ -136,6 +137,7 @@ async def process_remote(
     opt_load: LoadingOptions, # on server!
     opt_client: ClientOptions,
     opt_pipe: PipelineOptions | None = None, # on server!
+    opt_disp: DisplayOptions | None = None, # for server's progress!
     forbid_remote_mongo: bool = True,
 ) -> list[dict]:
     
@@ -150,4 +152,5 @@ async def process_remote(
             extract_fn_kwargs = extract_fn_kwargs,
             opt_load = opt_load,
             opt_pipe = opt_pipe,
+            opt_disp = opt_disp,
         )
