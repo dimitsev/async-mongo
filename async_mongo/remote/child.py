@@ -96,31 +96,20 @@ async def find_process(
 
         async def cache_writer():
 
-            # async def worker():
-            #     batch = []
-
-            #     while True:
-            #         docs = await cache_queue.get()
-            #         if docs is None:
-            #             break
-            #         if docs:
-            #             batch.extend(docs)
-            #             if len(batch) >= opt_pipe.cache_writer_batch_size:
-            #                 await cache_coll.insert_many(batch)
-            #                 batch = []
-            #         progress_array[4] += 1
-
-            #     if batch:
-            #         await cache_coll.insert_many(batch)
-
             async def worker():
+                batch = []
                 while True:
                     docs = await cache_queue.get()
                     if docs is None:
                         break
                     if docs:
-                        await cache_coll.insert_many(docs)
+                        batch.extend(docs)
+                        if len(batch) >= opt_pipe.cache_writer_batch_size:
+                            await cache_coll.insert_many(batch)
+                            batch = []
                     progress_array[4] += 1
+                if batch:
+                    await cache_coll.insert_many(batch)
 
             async with asyncio.TaskGroup() as tg:
                 for _ in range(opt_pipe.n_workers_cache_writer):
