@@ -13,7 +13,7 @@ import pymongo
 from ..options import LoadingOptions
 from ..link_resolvers import get_link_resolver
 from ..extract_fns import EXTRACT_FN_FACTORIES
-from ..process_fns import get_process_fn
+from ..process_fns import get_process_fn_server
 from ..cache import generate_cache_docs
 
 
@@ -30,7 +30,7 @@ async def find_process(
 
     extract_fn = EXTRACT_FN_FACTORIES[opt_load.extract_fn_factory](**extract_fn_kwargs)
 
-    process_fn = get_process_fn(extract_fn=extract_fn, opt_load=opt_load)
+    process_fn = get_process_fn_server(extract_fn=extract_fn)
     
     async with pymongo.asynchronous.mongo_client.AsyncMongoClient(opt_load.mongo_host, opt_load.mongo_port) as mongo:
 
@@ -82,7 +82,7 @@ async def find_process(
                         doc = await processing_queue.get()
                         if doc is None:
                             break
-                        doc_processed, extracted = await loop.run_in_executor(executor, process_fn, doc)
+                        extracted = await loop.run_in_executor(executor, process_fn, doc)
                         progress_array[3] += 1
                         c_docs = make_cache_docs(extracted)
                         await cache_queue.put(c_docs)

@@ -8,7 +8,7 @@ from tqdm.auto import tqdm
 from ..options import LoadingOptions, PipelineOptions, DisplayOptions
 from ..link_resolvers import get_link_resolver, normalize_link_resolver
 from ..extract_fns import EXTRACT_FN_FACTORIES
-from ..process_fns import get_process_fn
+from ..process_fns import get_process_fn_local
 from ..cache import generate_cache_docs
 
 
@@ -36,7 +36,7 @@ async def find_process_return(
     
     process_fn = opt_load.process_fn
     if process_fn is None:
-        process_fn = get_process_fn(extract_fn=extract_fn, opt_load=opt_load)
+        process_fn = get_process_fn_local(extract_fn=extract_fn, opt_load=opt_load)
 
     doc_coll = mongo[opt_load.database][opt_load.doc_collection]
     if opt_load.do_cache_writes:
@@ -79,7 +79,7 @@ async def find_process_return(
                         idx, doc = await loading_queue.get()
                         if doc is None:
                             break
-                        doc_resolved = await lr.resolve_standalone(doc)
+                        doc_resolved = await lr.resolve_local(doc)
                         await processing_queue.put((idx, doc_resolved))
                         bar.update(1)
                 

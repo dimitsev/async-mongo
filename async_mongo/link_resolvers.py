@@ -9,7 +9,7 @@ import pymongo
 
 from .options import LoadingOptions
 from .extract_fns.tweezers import tweezer_pic_match
-from .cache import link_resolver_apply_cache_standalone, link_resolver_apply_cache_server
+from .cache import link_resolver_apply_cache_local, link_resolver_apply_cache_server
 
 
 class LinkResolverDummy:
@@ -77,8 +77,8 @@ def get_link_resolver(opt_load: LoadingOptions) -> type:
             self.cache_coll = mongo[opt_load.database][opt_load.cache_collection]
             # self.agridfs = gridfs.AsyncGridFS(mongo[opt_load.database])
 
-            self.apply_cache_standalone = functools.partial(
-                link_resolver_apply_cache_standalone,
+            self.apply_cache_local = functools.partial(
+                link_resolver_apply_cache_local,
                 cache_coll = self.cache_coll,
                 opt_load = opt_load,
             )
@@ -98,12 +98,12 @@ def get_link_resolver(opt_load: LoadingOptions) -> type:
             pass # close active connections here; mongo is closed externally
         
         
-        async def resolve_standalone(self, doc: dict) -> dict:
+        async def resolve_local(self, doc: dict) -> dict:
 
             tweezer_pic_keys, other_pic_keys = self.filter_picture_keys(doc["picture_keys"])
 
             if opt_load.use_cache and len(tweezer_pic_keys) > 0:
-                doc, cache_misses = await self.apply_cache(doc=doc, tweezer_pic_keys=tweezer_pic_keys)
+                doc, cache_misses = await self.apply_cache_local(doc=doc, tweezer_pic_keys=tweezer_pic_keys)
                 fetch_keys = cache_misses + other_pic_keys
             else:
                 fetch_keys = tweezer_pic_keys + other_pic_keys

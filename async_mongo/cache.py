@@ -10,7 +10,7 @@ class CacheError(Exception):
     pass
 
 
-async def link_resolver_apply_cache_standalone(
+async def link_resolver_apply_cache_local(
     cache_coll: pymongo.asynchronous.collection.AsyncCollection,
     opt_load: LoadingOptions,
     doc: dict, # raw document from exp. shot collection

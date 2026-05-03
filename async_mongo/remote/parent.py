@@ -89,7 +89,7 @@ class ProcessingService:
             run.run_id, opts_load["mongo_host"], opts_load["mongo_port"], opts_load["database"], process.pid,
         )
 
-        self._loop.create_task(self._child_handler(run))
+        self._loop.create_task(self._run_handler(run))
 
         return run.run_id
 
@@ -114,7 +114,7 @@ class ProcessingService:
         }
 
 
-    async def _child_handler(self, run: Run):
+    async def _run_handler(self, run: Run):
         try:
             while (time_until_cancel := run.last_client_activity + CLIENT_INACTIVITY_TIMEOUT - time.monotonic()) > 0:
                 await asyncio.sleep(max(0.1, time_until_cancel))
@@ -122,22 +122,22 @@ class ProcessingService:
             if run.process.is_alive():
 
                 log.warning(
-                    "_child_handler: client inactive >%.1fs, killing run_id=%s (pid=%s)",
+                    "_run_handler: client inactive >%.1fs, killing run_id=%s (pid=%s)",
                     CLIENT_INACTIVITY_TIMEOUT, run.run_id, run.process.pid,
                 )
                 run.process.terminate()
                 await asyncio.to_thread(run.process.join, timeout=CHILD_JOIN_TIMEOUT)
 
                 if run.process.is_alive():
-                    log.warning("_child_handler: SIGTERM ignored, sending SIGKILL (run_id=%s)", run.run_id)
+                    log.warning("_run_handler: SIGTERM ignored, sending SIGKILL (run_id=%s)", run.run_id)
                     run.process.kill()
                     await asyncio.to_thread(run.process.join)
                 
             else:
-                log.info("_child_handler: exited naturally, run_id=%s", run.run_id)
+                log.info("_run_handler: exited naturally, run_id=%s", run.run_id)
                 await asyncio.sleep(CLIENT_INACTIVITY_TIMEOUT)
             
             self._runs.pop(run.run_id, None)
             
         except Exception:
-            log.exception("_child_handler crashed (run_id=%s)", run.run_id)
+            log.exception("_run_handler crashed (run_id=%s)", run.run_id)
