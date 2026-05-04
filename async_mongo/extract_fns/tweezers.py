@@ -17,6 +17,7 @@ sums_pattern = r"sums(?P<suffix>_(?P<index>\d+)_(?P<camera>\w+))"
 
 tweezer_pic_match = re.compile(tweezer_pic_pattern).fullmatch
 rois_match = re.compile(rois_pattern).fullmatch
+sums_match = re.compile(sums_pattern).fullmatch
 
 
 @numba.jit("float64[:](float64[:,:], int64[:,:], float64)", nopython=True, nogil=True, cache=True, boundscheck=True)
