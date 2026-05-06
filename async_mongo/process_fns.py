@@ -58,6 +58,29 @@ def nest_dict(d: dict, sep: str=".") -> dict:
     return r
 
 
+def dict_diff(d1, d2, path=""):
+    diffs = []
+
+    keys = set(d1.keys()) | set(d2.keys())
+
+    for key in keys:
+        new_path = f"{path}.{key}" if path else str(key)
+
+        if key not in d1:
+            diffs.append(f"+ {new_path}: {d2[key]!r}")
+        elif key not in d2:
+            diffs.append(f"- {new_path}: {d1[key]!r}")
+        else:
+            v1, v2 = d1[key], d2[key]
+            
+            if isinstance(v1, dict) and isinstance(v2, dict):
+                diffs.extend(dict_diff(v1, v2, new_path))
+            elif v1 != v2:
+                diffs.append(f"~ {new_path}: {v1!r} -> {v2!r}")
+
+    return diffs
+
+
 def unpickle(doc: dict) -> dict:
     r"""Unpickles objects of type `bytes` at all nesting levels of `doc`.
     `pickle.loads()` frees python's GIL."""
