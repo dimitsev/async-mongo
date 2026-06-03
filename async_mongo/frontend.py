@@ -5,6 +5,31 @@ from .remote.client import ProcessingClient
 from .options import LoadingOptions, PipelineOptions, DisplayOptions, ClientOptions
 
 
+r"""
+To load shot docs without analyzing anything:
+
+from async_mongo import load_local, LoadingOptions, flatten_dict
+
+edf = pd.DataFrame(await load_local(
+    find_kwargs = {
+        "filter": {
+            "parameters.date": {
+                "$gt": pd.Timestamp("2026-01-23 17:30:00"),
+                "$lt": pd.Timestamp("2026-01-23 20:45:00"),
+            },
+        },
+        "projection": {"config": False},
+    },
+    extract_fn_kwargs = {},
+    opt_load = LoadingOptions.m1(
+        link_resolver = "dummy",
+        process_fn = lambda doc: (flatten_dict(doc), {}),
+    ),
+))
+edf
+"""
+
+
 async def load_local(
     find_kwargs: dict,
     extract_fn_kwargs: dict,

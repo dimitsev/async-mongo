@@ -23,7 +23,7 @@ class LinkResolverDummy:
     async def __aexit__(self, exc_type, exc_val, exc_tb):
         pass # close active connections here; mongo is closed externally
 
-    async def __call__(self, doc: dict) -> dict:
+    async def resolve_local(self, doc: dict) -> dict:
         return doc # resolve links inside `doc`, such as ObjectIds
 
 
