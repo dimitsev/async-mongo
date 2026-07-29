@@ -1,0 +1,149 @@
+import asyncio
+import contextlib
+import dataclasses
+
+from tqdm.auto import tqdm
+
+from ..options import LoadingOptions, PipelineOptions, DisplayOptions, ClientOptions
+
+
+class RemoteException(Exception):
+
+    def __init__(self, info: dict):
+        self.type_name = info["type"]
+        self.module = info["module"]
+        self.remote_args = info["args"]
+        self.attrs = info["attrs"]
+        self.remote_traceback = info["traceback"]
+        attrs_str = f"\nAttributes: {self.attrs}" if self.attrs else ""
+        super().__init__(
+            f"{self.module}.{self.type_name}({', '.join(self.remote_args)}){attrs_str}\n\n"
+            f"Server traceback:\n{self.remote_traceback}"
+        )
+
+
+def enforce_server_rules(
+    find_kwargs: dict,
+    extract_fn_kwargs: dict,
+    opt_load: LoadingOptions,
+):
+    _find_kwargs = find_kwargs | {"projection": {"_id": False, "pictures": True, "picture_keys": True}}
+    
+    if "rois" not in extract_fn_kwargs:
+        raise ValueError("`process_remote()` cannot run without `extract_fn_kwargs[\"rois\"]`. Use `load_local()`.")
+
+    if opt_load.link_resolver is not None:
+        raise ValueError("`process_remote()` cannot serialize `opt_load.link_resolver` over RPC. Use `load_local()`.")
+
+    if opt_load.extract_fn is not None:
+        raise ValueError("`process_remote()` cannot serialize `opt_load.extract_fn` over RPC. Use `load_local()`.")
+
+    if opt_load.process_fn is not None:
+        raise ValueError("`process_remote()` cannot serialize `opt_load.process_fn` over RPC. Use `load_local()`.")
+
+    allowed_extract_fns = ["tweezers"]
+
+    if opt_load.extract_fn_factory not in allowed_extract_fns:
+        raise ValueError(f"`process_remote()` supports only `opt_load.extract_fn_factory in {allowed_extract_fns}`. Use `load_local()`.")
+
+    if opt_load.keep_pictures:
+        raise ValueError(f"`process_remote()` does not support `opt_load.keep_pictures=True`. Use `load_local()`.")
+
+    return _find_kwargs
+
+
+class ProcessingClient:
+
+    def __init__(self, opt_client: ClientOptions):
+        self.opt_client = opt_client
+
+        from sipyco.pc_rpc import AsyncioClient
+
+        self.rpc_client = AsyncioClient()
+
+
+    async def __aenter__(self):
+        await self.rpc_client.connect_rpc(
+            host = self.opt_client.rpc_host,
+            port = self.opt_client.rpc_port,
+        )
+        return self
+
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        await self.rpc_client.close_rpc()
+
+
+    async def run(
+        self,
+        find_kwargs: dict,
+        extract_fn_kwargs: dict,
+        opt_load: LoadingOptions,
+        opt_pipe_server: PipelineOptions | None,
+        opt_disp_server: DisplayOptions,
+    ) -> list[dict]:
+
+        opt_client = self.opt_client
+
+        _find_kwargs = enforce_server_rules(
+            find_kwargs = find_kwargs,
+            extract_fn_kwargs = extract_fn_kwargs,
+            opt_load = opt_load,
+        )
+
+        run_id = await self.rpc_client.start(
+            find_kwargs = _find_kwargs,
+            extract_fn_kwargs = extract_fn_kwargs,
+            opts_load = dataclasses.asdict(opt_load),
+            opts_pipe = {} if opt_pipe_server is None else dataclasses.asdict(opt_pipe_server),
+        )
+
+        # wait for n_docs to be known
+        while True:
+            progress = await self.rpc_client.get_progress(run_id)
+            if progress["n_docs"] >= 0 or progress["error"] is not None:
+                break
+            await asyncio.sleep(0.1)
+
+        prefix = f"[{opt_client.rpc_host}:{opt_client.rpc_port}]"
+
+        def secondary_bar(desc: str, pos: int):
+            return tqdm(
+                total = progress["n_docs"],
+                desc = prefix + " " + desc,
+                position = pos + 1,
+                leave = opt_disp_server.leave_secondary_bars,
+                disable = not opt_disp_server.show_secondary_bars,
+            )
+        
+        bar_descs = [
+            "exp. shots (network)",
+            "pictures (network)",
+            "processing (CPU)",
+            "cache writing (network)",
+        ]
+
+        with contextlib.ExitStack() as stack:
+
+            main_bar = stack.enter_context(tqdm(
+                total = progress["n_docs"],
+                desc = prefix,
+                position = 0,
+                leave = opt_disp_server.leave_main_bars,
+            ))
+            server_bars = {i: stack.enter_context(secondary_bar(desc, i)) for i, desc in enumerate(bar_descs)}
+
+            async def poller():
+                while True:
+                    progress = await self.rpc_client.get_progress(run_id)
+                    for i, bar in server_bars.items():
+                        bar.update(progress["n_done"][i] - bar.n)
+                    main_bar.update(progress["n_done"][3] - main_bar.n)
+                    if progress["error"] is not None:
+                        raise RemoteException(progress["error"])
+                    if progress["done"]:
+                        break
+                    await asyncio.sleep(opt_client.progress_interval)
+
+            async with asyncio.TaskGroup() as tg:
+                tg.create_task(poller())
